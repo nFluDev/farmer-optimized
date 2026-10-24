@@ -55,12 +55,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(b'{"status":"ok"}')
             return
 
-        # Reverse proxy for SpacetimeDB and API requests
-        if self.path.startswith('/game/spacetimedb') or self.path.startswith('/spacetimedb') or self.path.startswith('/game/api') or self.path.startswith('/api'):
-            self.proxy_request('POST')
-            return
-
-        self.send_error(404, "Endpoint not found")
+        # Reverse proxy ALL other POST requests to REMOTE_HOST (fixes login 404)
+        self.proxy_request('POST')
 
     def do_GET(self):
         if self.path.startswith('/telemetry/whoami'):
@@ -71,26 +67,45 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         # Reverse proxy for SpacetimeDB and API GET requests
-        if self.path.startswith('/game/spacetimedb') or self.path.startswith('/spacetimedb') or self.path.startswith('/game/api') or self.path.startswith('/api'):
+        if any(self.path.startswith(p) for p in [
+            '/game/spacetimedb', '/spacetimedb',
+            '/game/api', '/api',
+            '/v1', '/identity', '/auth', '/oauth'
+        ]):
             self.proxy_request('GET')
             return
 
         super().do_GET()
 
     def proxy_request(self, method):
-        target_url = REMOTE_HOST + self.path
+        # Normalize backend endpoints to /game/ prefix
+        path = self.path
+        if path.startswith('/auth/'):
+            path = '/game/api' + path
+        elif path.startswith('/api/') or path.startswith('/spacetimedb/'):
+            path = '/game' + path
+        elif path == '/api':
+            path = '/game/api'
+        elif path == '/spacetimedb':
+            path = '/game/spacetimedb'
+        target_url = REMOTE_HOST + path
+
         content_length = int(self.headers.get('Content-Length', 0))
         body = self.rfile.read(content_length) if content_length > 0 else None
 
         headers = {
-            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            'User-Agent': self.headers.get('User-Agent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'),
+            'Origin': 'https://farmerreborn.de',
+            'Referer': 'https://farmerreborn.de/game/',
+            'Host': 'farmerreborn.de',
         }
-        for h in ['Content-Type', 'Accept', 'Authorization', 'Cookie']:
-            if h in self.headers:
-                headers[h] = self.headers[h]
-                if h == 'Authorization':
+        for k, v in self.headers.items():
+            k_lower = k.lower()
+            if k_lower not in ['host', 'origin', 'referer', 'content-length', 'connection']:
+                headers[k] = v
+                if k_lower == 'authorization':
                     global LAST_AUTH_HEADER
-                    LAST_AUTH_HEADER = self.headers[h]
+                    LAST_AUTH_HEADER = v
 
         req = urllib.request.Request(target_url, data=body, headers=headers, method=method)
         try:
@@ -113,7 +128,15 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
         except urllib.error.HTTPError as e:
             err_body = e.read()
             self.send_response(e.code)
-            self.send_header('Content-Type', e.headers.get('Content-Type', 'text/plain'))
+            for k, v in e.headers.items():
+                k_lower = k.lower()
+                if k_lower not in ['transfer-encoding', 'content-length', 'access-control-allow-origin']:
+                    if k_lower == 'set-cookie':
+                        v_clean = re.sub(r'Domain=[^;]+;?\s*', '', v, flags=re.IGNORECASE)
+                        v_clean = re.sub(r'Secure;?\s*', '', v_clean, flags=re.IGNORECASE)
+                        self.send_header('Set-Cookie', v_clean)
+                    else:
+                        self.send_header(k, v)
             self.send_header('Content-Length', str(len(err_body)))
             self.end_headers()
             self.wfile.write(err_body)

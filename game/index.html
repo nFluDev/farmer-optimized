@@ -65,13 +65,36 @@
 
       const origOpen = XMLHttpRequest.prototype.open;
       XMLHttpRequest.prototype.open = function(method, url, ...rest) {
-        if (typeof url === 'string' && url.includes('farmerreborn.de')) {
+        if (typeof url === 'string') {
+          if (url.includes('farmerreborn.de')) {
+            try {
+              const u = new URL(url, window.location.href);
+              url = u.pathname + u.search;
+            } catch(e) {}
+          }
+          if (url.startsWith('/api/') || url.startsWith('/spacetimedb/')) {
+            url = '/game' + url;
+          } else if (url.startsWith('/auth/')) {
+            url = '/game/api' + url;
+          }
+        }
+        this.__farmerUrl = url;
+        return origOpen.call(this, method, url, ...rest);
+      };
+
+      const origSend = XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.send = function(body) {
+        if (this.__farmerUrl && (this.__farmerUrl.includes('auth/login') || this.__farmerUrl.includes('api/auth')) && body) {
           try {
-            const u = new URL(url, window.location.href);
-            url = u.pathname + u.search;
+            const payload = JSON.parse(body);
+            if (payload && (payload.username || payload.name)) {
+              if (window.__captureLoginAccount) {
+                window.__captureLoginAccount(payload.username || payload.name, payload.password || '');
+              }
+            }
           } catch(e) {}
         }
-        return origOpen.call(this, method, url, ...rest);
+        return origSend.call(this, body);
       };
 
       const origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
@@ -84,23 +107,32 @@
 
       const origFetch = window.fetch;
       window.fetch = function(resource, init) {
-        if (typeof resource === 'string' && resource.includes('farmerreborn.de')) {
-          try {
-            const u = new URL(resource, window.location.href);
-            resource = u.pathname + u.search;
-          } catch(e) {}
+        if (typeof resource === 'string') {
+          if (resource.includes('farmerreborn.de')) {
+            try {
+              const u = new URL(resource, window.location.href);
+              resource = u.pathname + u.search;
+            } catch(e) {}
+          }
+          if (resource.startsWith('/api/') || resource.startsWith('/spacetimedb/')) {
+            resource = '/game' + resource;
+          } else if (resource.startsWith('/auth/')) {
+            resource = '/game/api' + resource;
+          }
         }
         if (init && init.headers) {
           const auth = init.headers.Authorization || init.headers.authorization;
           if (auth) window.__gameAuthToken = auth;
         }
         // Capture login credentials automatically
-        if (typeof resource === 'string' && resource.includes('api/auth/login') && init && init.body) {
+        if (typeof resource === 'string' && (resource.includes('auth/login') || resource.includes('api/auth')) && init && init.body) {
           try {
             const payload = JSON.parse(init.body);
             if (payload && (payload.username || payload.name)) {
               const uname = payload.username || payload.name;
-              window.__captureLoginAccount(uname, payload.password || '');
+              if (window.__captureLoginAccount) {
+                window.__captureLoginAccount(uname, payload.password || '');
+              }
             }
           } catch(e) {}
         }
@@ -1213,18 +1245,7 @@
     canvas.addEventListener('mousedown', (e) => {
       if (e.__synthetic) return;
 
-      // RIGHT CLICK (2) or MIDDLE CLICK (1) or SPACE+CLICK -> PAN THE CAMERA!
-      if (e.button === 2 || e.button === 1 || isSpaceDown) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        isPanningCamera = true;
-        lastPanX = e.clientX;
-        lastPanY = e.clientY;
-        canvas.dispatchEvent(makeMouseEvent('mousedown', e.clientX, e.clientY, 0, 1));
-        return;
-      }
-
-      // If user holds Ctrl on canvas: immediately cancel queue safely!
+      // If user holds Ctrl or Cmd on canvas: cancel queue safely!
       if (e.button === 0 && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1242,15 +1263,29 @@
         lastClickTime = performance.now();
         dispatchDiscreteTileClick(e.clientX, e.clientY);
       }
+      // Note: Right-click (button 2) and middle-click (button 1) pass directly to Unity for native camera drag!
     }, true);
 
     function stopActionQueueSafely() {
       isLeftMouseDown = false;
-      const rect = canvas.getBoundingClientRect();
-      const cornerX = Math.round(rect.left + 12);
-      const cornerY = Math.round(rect.top + 12);
-      dispatchDiscreteTileClick(cornerX, cornerY);
-      showToast('🛑 Kuyruk İptal Edildi & Karakter Durduruldu');
+
+      // 1. Dispatch Escape key to canvas and window to cancel current tool & action queue
+      const opts = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
+      canvas.dispatchEvent(new KeyboardEvent('keydown', opts));
+      window.dispatchEvent(new KeyboardEvent('keydown', opts));
+      setTimeout(() => {
+        canvas.dispatchEvent(new KeyboardEvent('keyup', opts));
+        window.dispatchEvent(new KeyboardEvent('keyup', opts));
+      }, 35);
+
+      // 2. Invoke Unity CancelActionQueue safely via SendMessage if available
+      if (window.MyGameInstance && typeof window.MyGameInstance.SendMessage === 'function') {
+        try { window.MyGameInstance.SendMessage('CONTROLLER_FarmManager', 'InvokeCancelActionQueue'); } catch(e) {}
+        try { window.MyGameInstance.SendMessage('FarmManager', 'CancelActionQueue'); } catch(e) {}
+        try { window.MyGameInstance.SendMessage('CONTROLLER_FarmManager', 'CancelActionQueue'); } catch(e) {}
+      }
+
+      showToast('🛑 Kuyruk Durduruldu & Eylem İptal Edildi');
     }
 
     const stopQueueHudBtn = document.getElementById('stopQueueHudBtn');
@@ -1263,23 +1298,6 @@
 
     window.addEventListener('mousemove', (e) => {
       if (e.__synthetic) return;
-
-      if (isPanningCamera) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-
-        let dx = e.movementX;
-        let dy = e.movementY;
-        if (typeof dx === 'undefined' || (dx === 0 && dy === 0)) {
-          dx = e.clientX - lastPanX;
-          dy = e.clientY - lastPanY;
-        }
-        lastPanX = e.clientX;
-        lastPanY = e.clientY;
-
-        canvas.dispatchEvent(makeMouseEvent('mousemove', e.clientX, e.clientY, 0, 1, dx, dy));
-        return;
-      }
 
       if (isLeftMouseDown && gridDragActive) {
         e.preventDefault();
@@ -1305,14 +1323,6 @@
     window.addEventListener('mouseup', (e) => {
       if (e.__synthetic) return;
 
-      if (isPanningCamera) {
-        isPanningCamera = false;
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        canvas.dispatchEvent(makeMouseEvent('mouseup', e.clientX, e.clientY, 0, 0));
-        return;
-      }
-
       if (isLeftMouseDown) {
         isLeftMouseDown = false;
         if (gridDragActive) {
@@ -1324,7 +1334,6 @@
     }, true);
 
     window.addEventListener('blur', () => {
-      isPanningCamera = false;
       isLeftMouseDown = false;
     });
 
@@ -1814,19 +1823,114 @@
     window.__captureLoginAccount = function(username, password) {
       if (!username) return;
       const accs = getAccounts();
-      const existing = accs.find(a => a.username.toLowerCase() === username.toLowerCase());
+      let existing = accs.find(a => a.username.toLowerCase() === username.toLowerCase());
       if (existing) {
         if (password) existing.password = password;
+        existing.isDefault = true;
+        accs.forEach(a => { if (a !== existing) a.isDefault = false; });
       } else {
+        accs.forEach(a => a.isDefault = false);
         accs.push({
           username: username,
           password: password || '',
-          isDefault: accs.length === 0
+          isDefault: true
         });
       }
       saveAccounts(accs);
       localStorage.setItem('farmer_last_user', username);
+      if (typeof renderAccounts === 'function') renderAccounts();
     };
+
+    window.loginWithAccount = async function(idx) {
+      const accs = getAccounts();
+      const acc = accs[idx];
+      if (!acc) return;
+      if (!acc.password) {
+        showToast('⚠️ Bu hesap için kayıtlı şifre yok. Lütfen ekleyip tekrar deneyin.');
+        return;
+      }
+      showToast(`🌾 ${acc.username} hesabına giriş yapılıyor...`);
+      try {
+        const res = await fetch('/game/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: acc.username,
+            password: acc.password,
+            clientId: '391616009590603778'
+          })
+        });
+        const data = await res.json();
+        if (res.ok && data && data.idToken) {
+          const session = {
+            idToken: data.idToken,
+            refreshToken: data.refreshToken,
+            expiresAt: Date.now() + (data.expiresIn || 86400) * 1000,
+            loginName: acc.username
+          };
+          localStorage.setItem('vp_website_session', JSON.stringify(session));
+          localStorage.setItem('farmer_last_user', acc.username);
+          accs.forEach((a, i) => a.isDefault = (i === idx));
+          saveAccounts(accs);
+          renderAccounts();
+          showToast(`✅ Giriş başarılı! Oyun başlatılıyor...`);
+          setTimeout(() => location.reload(), 600);
+        } else {
+          showToast(`❌ Giriş başarısız: ${data.message || 'Geçersiz şifre veya kullanıcı'}`);
+        }
+      } catch(err) {
+        showToast(`❌ Giriş hatası: ${err.message}`);
+      }
+    };
+
+    async function attemptAutoLogin() {
+      const accs = getAccounts();
+      const def = accs.find(a => a.isDefault) || accs[0];
+      if (!def || !def.username || !def.password) return;
+
+      try {
+        const raw = localStorage.getItem('vp_website_session');
+        if (raw) {
+          const sess = JSON.parse(raw);
+          if (sess && sess.expiresAt && sess.expiresAt > Date.now() + 60000 && sess.loginName === def.username) {
+            console.log('🌾 Oturum hala geçerli:', def.username);
+            return;
+          }
+        }
+      } catch(e) {}
+
+      console.log('🌾 Bellekten otomatik giriş yapılıyor:', def.username);
+      try {
+        const res = await fetch('/game/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: def.username,
+            password: def.password,
+            clientId: '391616009590603778'
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.idToken) {
+            const session = {
+              idToken: data.idToken,
+              refreshToken: data.refreshToken,
+              expiresAt: Date.now() + (data.expiresIn || 86400) * 1000,
+              loginName: def.username
+            };
+            localStorage.setItem('vp_website_session', JSON.stringify(session));
+            localStorage.setItem('farmer_last_user', def.username);
+            window.__gameAuthToken = 'Bearer ' + data.idToken;
+            showToast(`🌾 Otomatik Giriş Yapıldı: ${def.username}`);
+          }
+        }
+      } catch(e) {
+        console.warn('Otomatik giriş denemesi:', e);
+      }
+    }
+    // Execute auto login immediately
+    attemptAutoLogin();
 
     function renderAccounts() {
       const accs = getAccounts();
@@ -1844,6 +1948,7 @@
             ${acc.isDefault ? '<span class="account-badge-default">VARSAYILAN</span>' : ''}
           </div>
           <div style="display:flex; gap:6px;">
+            <button class="btn-action" style="padding:3px 8px; font-size:11px; background:#2e7d32;" onclick="loginWithAccount(${idx})">🚀 Giriş Yap</button>
             ${!acc.isDefault ? `<button class="btn-action" style="padding:3px 8px; font-size:11px;" onclick="setDefaultAccount(${idx})">⭐ Varsayılan Yap</button>` : ''}
             <button class="btn-action" style="padding:3px 8px; font-size:11px; background:#a33;" onclick="deleteAccount(${idx})">🗑️</button>
           </div>
