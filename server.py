@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""
+Farmer Reborn - High-Performance Multi-Threaded Local Server
+- ThreadingHTTPServer for concurrent non-blocking requests
+- Dynamic remote asset auto-caching (Addressables & StreamingAssets)
+- HTTP 206 Range request & ETag / 304 Not Modified caching support
+- Reverse proxy for SpacetimeDB & game APIs
+- Zero-telemetry performance optimizations
+"""
+
+import http.server
+import os
+import sys
+import urllib.request
+import urllib.error
+import webbrowser
+import re
+
+PORT = int(os.environ.get('PORT', 5555))
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+GAME_DIR = os.path.join(BASE_DIR, "game")
+REMOTE_HOST = "https://farmerreborn.de"
+LAST_AUTH_HEADER = None
+
+class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def __init__(self, *args, **kwargs):
+        self.range_length = None
+        super().__init__(*args, directory=GAME_DIR, **kwargs)
+
+    def log_message(self, format, *args):
+        try:
+            msg = format % args
+        except Exception:
+            msg = " ".join(str(a) for a in args)
+        sys.stdout.write(f"[{self.log_date_time_string()}] {msg}\n")
+
+    def end_headers(self):
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, HEAD')
+        self.send_header('Access-Control-Allow-Headers', '*')
+        super().end_headers()
+
+    def do_OPTIONS(self):
+        self.send_response(200)
+        self.end_headers()
+
+    def do_POST(self):
+        # Mute telemetry requests
+        if self.path.startswith('/telemetry'):
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(b'{"status":"ok"}')
+            return
+
+        # Reverse proxy for SpacetimeDB and API requests
+        if self.path.startswith('/game/spacetimedb') or self.path.startswith('/spacetimedb') or self.path.startswith('/game/api') or self.path.startswith('/api'):
+            self.proxy_request('POST')
+            return
+
+        self.send_error(404, "Endpoint not found")
+
+    def do_GET(self):
+        if self.path.startswith('/telemetry/whoami'):
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/plain')
+            self.end_headers()
+            self.wfile.write(b'127.0.0.1')
+            return
+
+        # Reverse proxy for SpacetimeDB and API GET requests
+        if self.path.startswith('/game/spacetimedb') or self.path.startswith('/spacetimedb') or self.path.startswith('/game/api') or self.path.startswith('/api'):
+            self.proxy_request('GET')
+            return
+
+        super().do_GET()
+
+    def proxy_request(self, method):
+        target_url = REMOTE_HOST + self.path
+        content_length = int(self.headers.get('Content-Length', 0))
+        body = self.rfile.read(content_length) if content_length > 0 else None
+
+        headers = {
+            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        }
+        for h in ['Content-Type', 'Accept', 'Authorization', 'Cookie']:
+            if h in self.headers:
+                headers[h] = self.headers[h]
+                if h == 'Authorization':
+                    global LAST_AUTH_HEADER
+                    LAST_AUTH_HEADER = self.headers[h]
+
+        req = urllib.request.Request(target_url, data=body, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                resp_body = resp.read()
+                self.send_response(resp.status)
+                for k, v in resp.getheaders():
+                    k_lower = k.lower()
+                    if k_lower not in ['transfer-encoding', 'content-length', 'access-control-allow-origin']:
+                        if k_lower == 'set-cookie':
+                            # Strip remote domain so localhost can save and persist session cookies
+                            v_clean = re.sub(r'Domain=[^;]+;?\s*', '', v, flags=re.IGNORECASE)
+                            v_clean = re.sub(r'Secure;?\s*', '', v_clean, flags=re.IGNORECASE)
+                            self.send_header('Set-Cookie', v_clean)
+                        else:
+                            self.send_header(k, v)
+                self.send_header('Content-Length', str(len(resp_body)))
+                self.end_headers()
+                self.wfile.write(resp_body)
+        except urllib.error.HTTPError as e:
+            err_body = e.read()
+            self.send_response(e.code)
+            self.send_header('Content-Type', e.headers.get('Content-Type', 'text/plain'))
+            self.send_header('Content-Length', str(len(err_body)))
+            self.end_headers()
+            self.wfile.write(err_body)
+        except Exception as e:
+            self.send_error(502, f"Proxy error: {e}")
+
+    def fetch_remote_file(self, clean_rel, local_path):
+        """Auto-download missing asset bundles or files from farmerreborn.de."""
+        if clean_rel.startswith('game/'):
+            remote_url = f"{REMOTE_HOST}/{clean_rel}"
+        else:
+            remote_url = f"{REMOTE_HOST}/game/{clean_rel}"
+
+        self.log_message(f"📦 Uzak sunucudan indiriliyor: {clean_rel}")
+        try:
+            req = urllib.request.Request(
+                remote_url,
+                headers={'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'}
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                if resp.status == 200:
+                    data = resp.read()
+                    os.makedirs(os.path.dirname(local_path), exist_ok=True)
+                    with open(local_path, 'wb') as f:
+                        f.write(data)
+                    self.log_message(f"✓ İndirildi ve kaydedildi ({len(data)} bayt): {clean_rel}")
+                    return True
+        except Exception as e:
+            # Fallback attempt without /game/ prefix
+            try:
+                fallback_url = f"{REMOTE_HOST}/{clean_rel.lstrip('/')}"
+                req = urllib.request.Request(fallback_url, headers={'User-Agent': 'Mozilla/5.0'})
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    if resp.status == 200:
+                        data = resp.read()
+                        os.makedirs(os.path.dirname(local_path), exist_ok=True)
+                        with open(local_path, 'wb') as f:
+                            f.write(data)
+                        self.log_message(f"✓ İndirildi ve kaydedildi ({len(data)} bayt): {clean_rel}")
+                        return True
+            except Exception:
+                pass
+            self.log_message(f"✗ Uzak dosya indirilemedi ({remote_url}): {e}")
+        return False
+
+    def guess_type(self, path):
+        if path.endswith('.wasm') or path.endswith('.wasm.unityweb'):
+            return 'application/wasm'
+        if path.endswith('.js') or path.endswith('.framework.js.unityweb') or path.endswith('.loader.js'):
+            return 'application/javascript'
+        if path.endswith('.data') or path.endswith('.data.unityweb'):
+            return 'application/octet-stream'
+        if path.endswith('.bundle') or path.endswith('.bin'):
+            return 'application/octet-stream'
+        if path.endswith('.json'):
+            return 'application/json'
+        if path.endswith('.hash') or path.endswith('.txt'):
+            return 'text/plain'
+        return super().guess_type(path)
+
+    def send_head(self):
+        clean_path = self.path.split('?')[0]
+
+        # Handle root or /game paths to index.html
+        if clean_path in ['/', '/game', '/game/']:
+            local_path = os.path.join(GAME_DIR, 'index.html')
+        elif clean_path.startswith('/game/'):
+            rel_sub = clean_path[len('/game/'):]
+            local_path = os.path.join(GAME_DIR, rel_sub)
+        else:
+            rel_sub = clean_path.lstrip('/')
+            local_path = os.path.join(GAME_DIR, rel_sub)
+
+        # Normalize directory
+        if os.path.isdir(local_path):
+            local_path = os.path.join(local_path, 'index.html')
+
+        # Auto-download if missing
+        if not os.path.exists(local_path):
+            rel_to_game = os.path.relpath(local_path, GAME_DIR)
+            self.fetch_remote_file(rel_to_game, local_path)
+
+        if not os.path.isfile(local_path):
+            self.send_error(404, "File not found")
+            return None
+
+        ctype = self.guess_type(local_path)
+        try:
+            f = open(local_path, 'rb')
+        except OSError:
+            self.send_error(404, "File not found")
+            return None
+
+        try:
+            fs = os.fstat(f.fileno())
+            file_len = fs.st_size
+            etag = f'"{int(fs.st_mtime)}-{file_len}"'
+
+            # HTTP 304 conditional get
+            if_none_match = self.headers.get('If-None-Match')
+            if if_none_match and if_none_match == etag:
+                self.send_response(304)
+                self.end_headers()
+                f.close()
+                return None
+
+            # Handle HTTP Range requests (206 Partial Content)
+            range_header = self.headers.get('Range')
+            start = 0
+            end = file_len - 1
+
+            if range_header and range_header.startswith('bytes='):
+                ranges = re.findall(r'(\d*)-(\d*)', range_header[6:])
+                if ranges:
+                    r_start, r_end = ranges[0]
+                    if r_start:
+                        start = int(r_start)
+                    if r_end:
+                        end = min(int(r_end), file_len - 1)
+                
+                self.send_response(206, 'Partial Content')
+                self.send_header('Content-Range', f'bytes {start}-{end}/{file_len}')
+                content_length = end - start + 1
+            else:
+                self.send_response(200)
+                content_length = file_len
+
+            self.range_length = content_length
+
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(content_length))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("ETag", etag)
+
+            # Caching strategy
+            if any(local_path.endswith(ext) for ext in ['.bundle', '.wasm', '.unityweb', '.bin', '.hash', '.png']):
+                self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            else:
+                self.send_header("Cache-Control", "no-cache")
+
+            # Brotli compression header for pre-compressed UnityWeb files
+            if local_path.endswith('.unityweb') or local_path.endswith('.br'):
+                self.send_header("Content-Encoding", "br")
+
+            self.send_header("Last-Modified", self.date_time_string(fs.st_mtime))
+            self.end_headers()
+
+            if start > 0:
+                f.seek(start)
+
+            return f
+        except Exception:
+            f.close()
+            raise
+
+    def copyfile(self, source, outputfile):
+        """Safe file copying respecting Range length and ignoring client broken pipes."""
+        length = self.range_length
+        try:
+            if length is not None:
+                remaining = length
+                bufsize = 64 * 1024
+                while remaining > 0:
+                    read_len = min(bufsize, remaining)
+                    buf = source.read(read_len)
+                    if not buf:
+                        break
+                    outputfile.write(buf)
+                    remaining -= len(buf)
+            else:
+                bufsize = 64 * 1024
+                while True:
+                    buf = source.read(bufsize)
+                    if not buf:
+                        break
+                    outputfile.write(buf)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+def main():
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
+    
+    url = f"http://localhost:{port}/game/"
+    print("=" * 60)
+    print(" 🌾 Farmer Reborn - Yerel Sunucu (Lag-Free Local Client)")
+    print("=" * 60)
+    print(f" Sunucu adresi: {url}")
+    print(" Çoklu iş parçacığı (Multi-Threaded) & HTTP Range desteği aktif")
+    print(" Otomatik Varlık İndirme & Önbellek (Auto-Cache) aktif")
+    print(" Performans modu ve düşük DPR ayarı aktif (kasma önleme açık)")
+    print(" Çıkmak için: Ctrl+C")
+    print("=" * 60)
+
+    try:
+        webbrowser.open(url)
+    except Exception:
+        pass
+
+    server = http.server.ThreadingHTTPServer(("", port), LocalGameHandler)
+    server.daemon_threads = True
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nSunucu kapatıldı.")
+
+if __name__ == '__main__':
+    main()

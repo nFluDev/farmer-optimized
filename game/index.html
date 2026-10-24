@@ -1,0 +1,2015 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Farmer Reborn</title>
+  <link rel="shortcut icon" href="TemplateData/favicon.ico" />
+
+  <!-- WebGL Context, Audio Hook & Network Optimizer -->
+  <script>
+    (function() {
+      // 0. Input Protection: Prevent Unity WebGL / Emscripten from capturing keyboard when typing in HTML inputs
+      const origAddEventListener = EventTarget.prototype.addEventListener;
+      EventTarget.prototype.addEventListener = function(type, listener, options) {
+        if (type === 'keydown' || type === 'keyup' || type === 'keypress') {
+          const wrapped = function(e) {
+            const active = document.activeElement;
+            const isInput = (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable)) ||
+                            (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable));
+            if (isInput) {
+              return; // Completely bypass Unity keyboard listener
+            }
+            return listener.call(this, e);
+          };
+          listener.__keyWrapper = wrapped;
+          return origAddEventListener.call(this, type, wrapped, options);
+        }
+        return origAddEventListener.call(this, type, listener, options);
+      };
+
+      const origRemoveEventListener = EventTarget.prototype.removeEventListener;
+      EventTarget.prototype.removeEventListener = function(type, listener, options) {
+        if (listener && listener.__keyWrapper) {
+          origRemoveEventListener.call(this, type, listener.__keyWrapper, options);
+        }
+        return origRemoveEventListener.call(this, type, listener, options);
+      };
+
+      // 1. WebGL Context Optimization (Smooth GPU compositing, no desync stutter in Chrome)
+      const origGetContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function(type, attributes) {
+        if (type === 'webgl2' || type === 'webgl') {
+          attributes = attributes || {};
+          attributes.powerPreference = 'high-performance';
+          attributes.desynchronized = false; // Prevents Chrome macOS ANGLE pipeline stutter
+          attributes.preserveDrawingBuffer = false;
+        }
+        return origGetContext.call(this, type, attributes);
+      };
+
+      // 2. AudioContext hook for global Mute & Auto-Mute on unfocus
+      window.__gameAudioCtx = null;
+      const OrigAudioContext = window.AudioContext || window.webkitAudioContext;
+      if (OrigAudioContext) {
+        window.AudioContext = function(...args) {
+          const ctx = new OrigAudioContext(...args);
+          window.__gameAudioCtx = ctx;
+          return ctx;
+        };
+        window.webkitAudioContext = window.AudioContext;
+      }
+
+      // 3. Network Interceptor for local proxy & zero CORS + Login & Auth capture
+      window.__gameAuthToken = null;
+
+      const origOpen = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function(method, url, ...rest) {
+        if (typeof url === 'string' && url.includes('farmerreborn.de')) {
+          try {
+            const u = new URL(url, window.location.href);
+            url = u.pathname + u.search;
+          } catch(e) {}
+        }
+        return origOpen.call(this, method, url, ...rest);
+      };
+
+      const origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
+      XMLHttpRequest.prototype.setRequestHeader = function(header, value) {
+        if (typeof header === 'string' && header.toLowerCase() === 'authorization') {
+          window.__gameAuthToken = value;
+        }
+        return origSetHeader.call(this, header, value);
+      };
+
+      const origFetch = window.fetch;
+      window.fetch = function(resource, init) {
+        if (typeof resource === 'string' && resource.includes('farmerreborn.de')) {
+          try {
+            const u = new URL(resource, window.location.href);
+            resource = u.pathname + u.search;
+          } catch(e) {}
+        }
+        if (init && init.headers) {
+          const auth = init.headers.Authorization || init.headers.authorization;
+          if (auth) window.__gameAuthToken = auth;
+        }
+        // Capture login credentials automatically
+        if (typeof resource === 'string' && resource.includes('api/auth/login') && init && init.body) {
+          try {
+            const payload = JSON.parse(init.body);
+            if (payload && (payload.username || payload.name)) {
+              const uname = payload.username || payload.name;
+              window.__captureLoginAccount(uname, payload.password || '');
+            }
+          } catch(e) {}
+        }
+        return origFetch.call(this, resource, init);
+      };
+    })();
+  </script>
+
+  <style>
+    :root {
+      --bg-dark: #000;
+      --accent-green: #7fd636;
+      --accent-gold: #f5b041;
+      --parchment: #f9f4e8;
+      --parchment-card: #f4ecdc;
+      --parchment-border: #8b6b47;
+      --parchment-text: #3d2714;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body, html {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-dark);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: #e3ede6;
+      user-select: none;
+    }
+
+    /* Input elements MUST allow selection, focus, and pointer events */
+    input, textarea, select {
+      user-select: text !important;
+      -webkit-user-select: text !important;
+      pointer-events: auto !important;
+    }
+
+    #game-wrapper {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #000;
+      overflow: hidden;
+      contain: strict;
+    }
+
+    /* 16:9 Stage Container fixes button offset (Image 2) and keeps pixel alignment */
+    #unity-stage {
+      position: relative;
+      background: #000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      contain: layout paint;
+      overflow: hidden;
+    }
+
+    #unity-canvas {
+      display: block;
+      background: #000;
+      width: 100%;
+      height: 100%;
+      outline: none;
+      cursor: crosshair;
+    }
+
+    /* ========================================================
+       IN-GAME MINIMALIST HUD (Directly inside the game viewport)
+       ======================================================== */
+    #game-hud {
+      position: absolute;
+      top: 10px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+      z-index: 100;
+    }
+
+    .hud-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      pointer-events: auto;
+    }
+
+    .hud-badge {
+      background: rgba(14, 28, 18, 0.92);
+      padding: 3px 8px;
+      border-radius: 14px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent-green);
+      border: 1px solid rgba(139, 228, 74, 0.3);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+      transition: all 0.15s ease;
+    }
+
+    .hud-badge.interactive {
+      cursor: pointer;
+    }
+    .hud-badge.interactive:hover {
+      background: rgba(27, 54, 34, 0.95);
+      border-color: #76d246;
+      color: #fff;
+    }
+    .hud-badge.active-mode {
+      background: rgba(36, 85, 45, 0.92);
+      border-color: #8be44a;
+      color: #fff;
+      box-shadow: 0 0 10px rgba(139, 228, 74, 0.35);
+    }
+    .hud-badge.alarm-active {
+      color: #ffd600;
+      border-color: rgba(255, 214, 0, 0.5);
+      background: rgba(45, 38, 12, 0.9);
+    }
+
+    .hud-btn {
+      background: rgba(18, 36, 23, 0.92);
+      color: #d8f5d0;
+      border: 1px solid rgba(86, 171, 47, 0.35);
+      padding: 4px 9px;
+      border-radius: 14px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+    }
+    .hud-btn:hover {
+      background: rgba(38, 77, 49, 0.95);
+      border-color: #76d246;
+      color: #ffffff;
+      transform: translateY(-1px);
+    }
+    .hud-btn-settings {
+      background: rgba(45, 33, 14, 0.85);
+      border-color: rgba(201, 154, 56, 0.5);
+      color: #ffe082;
+      font-size: 13px;
+    }
+    .hud-btn-settings:hover {
+      background: rgba(74, 54, 21, 0.95);
+      border-color: #f5b041;
+      color: #fff;
+    }
+
+    /* Loading overlay */
+    #loading-overlay {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at center, #18331e 0%, #0d1a10 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 500;
+      transition: opacity 0.4s ease-out;
+    }
+    #loading-overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .loader-card {
+      background: rgba(14, 27, 18, 0.95);
+      border: 1px solid rgba(155, 232, 87, 0.35);
+      padding: 28px 34px;
+      border-radius: 14px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
+      text-align: center;
+      max-width: 420px;
+      width: 90%;
+    }
+
+    .loader-title {
+      font-size: 18px;
+      font-weight: 700;
+      color: #bbf779;
+      margin-bottom: 4px;
+    }
+    .loader-subtitle {
+      font-size: 12px;
+      color: #8da492;
+      margin-bottom: 18px;
+    }
+
+    .progress-bar-bg {
+      width: 100%;
+      height: 10px;
+      background: #17261a;
+      border-radius: 5px;
+      overflow: hidden;
+      border: 1px solid #2d4c32;
+      margin-bottom: 8px;
+    }
+    .progress-bar-fill {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #5dbb32, #9be857);
+      transition: width 0.15s ease;
+      border-radius: 5px;
+    }
+
+    .progress-text {
+      font-size: 12px;
+      font-weight: 600;
+      color: #9fe659;
+    }
+
+    #status-msg {
+      margin-top: 8px;
+      font-size: 11px;
+      color: #889e8c;
+    }
+
+    /* Toast Notification */
+    #toast-msg {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(17, 39, 21, 0.95);
+      color: #c4f796;
+      border: 1px solid #63b346;
+      padding: 8px 18px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: 600;
+      z-index: 10000;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+      pointer-events: none;
+      box-shadow: 0 4px 18px rgba(0,0,0,0.5);
+    }
+    #toast-msg.show {
+      opacity: 1;
+    }
+
+    /* Modals are placed under body to avoid container trapping */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.78);
+      z-index: 9999;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      pointer-events: auto;
+    }
+    .modal-backdrop.active {
+      display: flex;
+    }
+
+    /* In-Game Parchment Settings Modal */
+    .parchment-modal {
+      width: 92%;
+      max-width: 660px;
+      max-height: 88vh;
+      background: var(--parchment);
+      border: 3px solid var(--parchment-border);
+      border-radius: 12px;
+      box-shadow: 0 16px 50px rgba(0,0,0,0.85);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      color: var(--parchment-text);
+      pointer-events: auto;
+    }
+
+    .parchment-header {
+      background: #73502b;
+      color: #fff3d1;
+      padding: 12px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 2px solid #54391d;
+    }
+    .parchment-header h2 {
+      font-size: 16px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .window-btn {
+      background: transparent;
+      border: none;
+      color: #fff;
+      cursor: pointer;
+      font-size: 16px;
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+    .window-btn:hover {
+      background: rgba(255,255,255,0.2);
+    }
+
+    .settings-content {
+      padding: 18px 22px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .settings-section {
+      background: rgba(255, 255, 255, 0.6);
+      border: 1px solid #c9b996;
+      border-radius: 8px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .settings-section-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: #54391d;
+      border-bottom: 1px solid #d8cbb1;
+      padding-bottom: 4px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .settings-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: #3b2816;
+    }
+
+    .btn-action {
+      background: #73502b;
+      color: #fff;
+      border: none;
+      padding: 5px 12px;
+      border-radius: 5px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 0.15s;
+    }
+    .btn-action:hover {
+      background: #8f6437;
+    }
+    .btn-action.active {
+      background: #2e7d32;
+    }
+
+    .select-dropdown {
+      background: #fff;
+      border: 1px solid #ab926e;
+      border-radius: 5px;
+      padding: 4px 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #333;
+      outline: none;
+    }
+
+    /* Floating Draggable & Resizable Notepad */
+    #notepad-window {
+      position: fixed;
+      top: 50px;
+      right: 20px;
+      width: 290px;
+      height: 330px;
+      min-width: 220px;
+      min-height: 180px;
+      background: #132217;
+      border: 1px solid #3d6a45;
+      border-radius: 10px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.65);
+      z-index: 9998;
+      display: none;
+      flex-direction: column;
+      resize: both;
+      overflow: hidden;
+      pointer-events: auto;
+    }
+    #notepad-window.active {
+      display: flex;
+    }
+
+    .window-header {
+      background: #1b3522;
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: move;
+      border-bottom: 1px solid #2f5235;
+      font-size: 12px;
+      font-weight: 700;
+      color: #bbf779;
+    }
+
+    #notepad-textarea {
+      flex: 1;
+      width: 100%;
+      background: #0f1c13;
+      border: none;
+      padding: 10px;
+      color: #d7e8db;
+      font-family: inherit;
+      font-size: 12px;
+      resize: none;
+      outline: none;
+      line-height: 1.4;
+    }
+
+    /* ========================================================
+       CROP PROFIT & LEVEL CALCULATOR STYLES
+       ======================================================== */
+    .crop-calc-banner {
+      background: #e9dec4;
+      border-bottom: 2px solid #bba37b;
+      padding: 12px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .calc-controls-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .level-input-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 800;
+      color: #4b3018;
+    }
+    .level-input-box input {
+      width: 70px;
+      padding: 5px 8px;
+      font-size: 14px;
+      font-weight: 800;
+      text-align: center;
+      border: 2px solid #8b6b47;
+      border-radius: 6px;
+      color: #333;
+      background: #fff;
+    }
+
+    /* Highlights: Best crop recommendation banner */
+    .highlights-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .highlight-card {
+      background: #fff;
+      border: 2px solid #a3c98b;
+      border-radius: 8px;
+      padding: 8px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .highlight-card.gold-best {
+      border-color: #d4a34b;
+      background: #fffdf5;
+    }
+    .highlight-title {
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .highlight-crop {
+      font-size: 13px;
+      font-weight: 900;
+      color: #3d2714;
+    }
+    .highlight-stat {
+      font-size: 12px;
+      font-weight: 800;
+    }
+
+    .parchment-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 18px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+      gap: 12px;
+    }
+
+    .crop-card {
+      background: var(--parchment-card);
+      border: 2px solid #bba37b;
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      box-shadow: 0 3px 8px rgba(0,0,0,0.08);
+      transition: transform 0.12s ease;
+      position: relative;
+    }
+    .crop-card.locked {
+      opacity: 0.55;
+      background: #e4d7c0;
+      border-style: dashed;
+    }
+    .crop-card:hover {
+      transform: translateY(-2px);
+      border-color: #8c6a29;
+    }
+
+    .crop-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .crop-name {
+      font-size: 14px;
+      font-weight: 800;
+      color: #4b3018;
+    }
+    .crop-lvl {
+      font-size: 11px;
+      font-weight: 700;
+      background: #deb887;
+      color: #3d240c;
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+
+    .crop-info-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px 8px;
+      font-size: 11px;
+      background: rgba(255, 255, 255, 0.55);
+      padding: 6px 8px;
+      border-radius: 5px;
+      border: 1px solid #ddcdad;
+    }
+    .crop-info-item {
+      display: flex;
+      justify-content: space-between;
+    }
+    .crop-info-label { color: #6a533c; }
+    .crop-info-val { font-weight: 700; color: #2b1b0e; }
+
+    .crop-profit-banner {
+      background: #e2f0d9;
+      border: 1px solid #a3c98b;
+      border-radius: 6px;
+      padding: 6px 8px;
+      display: flex;
+      justify-content: space-around;
+      align-items: center;
+      text-align: center;
+      margin-top: 2px;
+    }
+    .profit-item { display: flex; flex-direction: column; }
+    .profit-label { font-size: 10px; color: #446830; font-weight: 700; }
+    .profit-val-gold { font-size: 13px; font-weight: 900; color: #b56c00; }
+    .profit-val-xp { font-size: 13px; font-weight: 900; color: #2b6cb0; }
+
+    .btn-alarm {
+      background: #73502b;
+      color: #fff;
+      border: none;
+      padding: 6px;
+      border-radius: 5px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+    }
+    .btn-alarm:hover { background: #8f6437; }
+
+    /* Account card */
+    .simple-card {
+      background: #142318;
+      border: 1px solid #3d6a45;
+      border-radius: 10px;
+      padding: 22px;
+      width: 90%;
+      max-width: 440px;
+      color: #d7e8db;
+    }
+    .account-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      background: #1c3222;
+      border: 1px solid #2f5235;
+      border-radius: 6px;
+      margin-bottom: 8px;
+      font-size: 13px;
+    }
+    .account-badge-default {
+      background: #d4a34b;
+      color: #2b1b0e;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 6px;
+      border-radius: 4px;
+      margin-left: 6px;
+    }
+  </style>
+</head>
+<body>
+  <main id="game-wrapper">
+    <!-- 16:9 Stage Container (Centered, crisp, zero button displacement) -->
+    <div id="unity-stage">
+      <canvas id="unity-canvas" tabindex="-1"></canvas>
+
+      <!-- Minimalist In-Game Floating HUD (Overlay on game) -->
+      <div id="game-hud">
+        <div class="hud-group">
+          <span id="ping-badge" class="hud-badge" title="Gecikme & AFK Koruyucu Aktif">⚡ --ms</span>
+          <span id="fps-counter" class="hud-badge" title="Kare Hızı">-- FPS</span>
+          <span id="dragStatusBadge" class="hud-badge interactive active-mode" title="Sürükle-İşle Modu: Sol tık basılı tutup sürükleyerek tarlaları işle (Kısayol: Ctrl+H)">
+            ⚡ Sürükle: AÇIK
+          </span>
+          <button id="stopQueueHudBtn" class="hud-btn" style="background: rgba(185, 42, 42, 0.85); border-color: rgba(255, 95, 95, 0.7); font-weight: 800;" title="Karakteri Durdur / Kuyruğu İptal Et (Kısayol: ESC veya Ctrl+Sol Tık)">
+            🛑 Durdur
+          </button>
+          <span id="harvestTimerBadge" class="hud-badge alarm-active" style="display:none;" title="Hasat Zaman Sayacı">
+            ⏰ <span id="harvestTimerText">--:--</span>
+          </span>
+        </div>
+
+        <div class="hud-group">
+          <button id="quickProfitBtn" class="hud-btn" title="Karlılık & Ekin Rehberi (Ctrl+K)">📊 Ekinler</button>
+          <button id="quickNotepadBtn" class="hud-btn" title="Not Defteri (Ctrl+N)">📝</button>
+          <button id="quickMuteBtn" class="hud-btn" title="Ses Aç/Kapat (Ctrl+M)">🔊</button>
+          <button id="openSettingsBtn" class="hud-btn hud-btn-settings" title="Oyun İçi Ayarlar Menüsü (Ctrl+S)">⚙️ Ayarlar</button>
+        </div>
+      </div>
+
+      <!-- Loading overlay -->
+      <div id="loading-overlay">
+        <div class="loader-card">
+          <h1 class="loader-title">Farmer Reborn</h1>
+          <p class="loader-subtitle">Oyun motoru başlatılıyor...</p>
+          <div class="progress-bar-bg">
+            <div id="progress-fill" class="progress-bar-fill"></div>
+          </div>
+          <div id="progress-label" class="progress-text">0%</div>
+          <p id="status-msg">Oyun dosyaları yerel diskten okunuyor...</p>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Toast Feedback -->
+  <div id="toast-msg"></div>
+
+  <!-- Draggable & Resizable In-Game Notepad -->
+  <div id="notepad-window">
+    <div class="window-header" id="notepad-header">
+      <span>📝 Çiftçi Not Defteri</span>
+      <div style="display:flex; gap:4px;">
+        <button class="window-btn" id="notepad-clear" title="Temizle">🧹</button>
+        <button class="window-btn" id="notepad-close" title="Kapat">✕</button>
+      </div>
+    </div>
+    <textarea id="notepad-textarea" placeholder="Ekin planları, ticaret notları... (Otomatik kaydedilir)"></textarea>
+  </div>
+
+  <!-- In-Game Settings Modal -->
+  <div class="modal-backdrop" id="settingsModal">
+    <div class="parchment-modal">
+      <div class="parchment-header">
+        <h2>⚙️ Çiftlik & İstemci Ayarları</h2>
+        <button class="window-btn" id="closeSettingsBtn">✕</button>
+      </div>
+      <div class="settings-content">
+        <!-- 1. Oynanış & Asistan -->
+        <div class="settings-section">
+          <div class="settings-section-title">🌾 Oynanış & Tarla Asistanı</div>
+          <div class="settings-row">
+            <span>Sürükle-İşle Grid Modu (Sol tıkla sürükleyerek sür/gübrele/sula/ek/hasat et):</span>
+            <button class="btn-action active" id="settingDragToggle">AÇIK</button>
+          </div>
+          <div class="settings-row">
+            <span>Kamera Zum Kontrolleri:</span>
+            <div style="display:flex; gap:6px;">
+              <button class="btn-action" id="zoomInBtn">🔍+ Yakınlaştır</button>
+              <button class="btn-action" id="zoomOutBtn">🔍- Uzaklaştır</button>
+              <button class="btn-action" id="resetZoomBtn">🎯 Sıfırla (R)</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Görüntü & Performans -->
+        <div class="settings-section">
+          <div class="settings-section-title">🖥️ Görüntü & Performans</div>
+          <div class="settings-row">
+            <span>Görüntü Netliği / Kalite Çarpanı:</span>
+            <select id="dprSelect" class="select-dropdown">
+              <option value="1.0">1.0x (1080p - En Net)</option>
+              <option value="0.85">0.85x (Çok Net & Akıcı)</option>
+              <option value="0.75">0.75x (Dengeli HD)</option>
+              <option value="0.6">0.6x (Hafif Performans)</option>
+              <option value="0.5">0.5x (Düşük Donanım)</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <span>16:9 Oran Sabitleme (Buton kaymasını önler):</span>
+            <button class="btn-action active" id="aspectBtn">16:9 SABİT</button>
+          </div>
+          <div class="settings-row">
+            <span>Tam Ekran:</span>
+            <button class="btn-action" id="fullscreenBtn">⛶ Tam Ekrana Geç</button>
+          </div>
+        </div>
+
+        <!-- 3. Ses & Ambiyans -->
+        <div class="settings-section">
+          <div class="settings-section-title">🔊 Ses & Müzik</div>
+          <div class="settings-row">
+            <span>Oyun Sesi:</span>
+            <button class="btn-action" id="settingMuteBtn">🔊 AÇIK</button>
+          </div>
+          <div class="settings-row">
+            <span>Arka Plan Çiftlik Ambiyans Müziği:</span>
+            <button class="btn-action" id="ambienceBtn">🎵 KAPALI</button>
+          </div>
+        </div>
+
+        <!-- 4. Hızlı Erişimler -->
+        <div class="settings-section">
+          <div class="settings-section-title">🛠️ Araçlar & Hesap</div>
+          <div class="settings-row">
+            <span>Ekin Karlılık ve Kazanç Rehberi:</span>
+            <button class="btn-action" id="btnOpenProfitFromSettings">📊 Rehberi Aç</button>
+          </div>
+          <div class="settings-row">
+            <span>Hesap Yöneticisi (Çoklu Hesap & Oto-Giriş):</span>
+            <button class="btn-action" id="btnOpenAccountFromSettings">👥 Hesaplar</button>
+          </div>
+        </div>
+
+        <!-- 5. Kısayollar Bilgisi -->
+        <div class="settings-section">
+          <div class="settings-section-title">⌨️ Klavye Kısayolları (Yazı yazarken çakışmaz)</div>
+          <div style="font-size:11px; color:#5c442c; line-height:1.6;">
+            • <strong>Ctrl + H</strong> : Sürükle-İşle Modu Aç / Kapat<br/>
+            • <strong>Ctrl + S</strong> : Ayarlar Menüsünü Aç / Kapat<br/>
+            • <strong>Ctrl + K</strong> : Karlılık Rehberini Aç / Kapat<br/>
+            • <strong>Ctrl + N</strong> : Not Defterini Aç / Kapat<br/>
+            • <strong>Ctrl + M</strong> : Oyun Sesini Sustur / Aç<br/>
+            • <strong>Ctrl + F</strong> : Tam Ekran Aç / Kapat<br/>
+            • <strong>Ctrl + R</strong> : Kamera ve Zumu Sıfırla<br/>
+            • <strong>Sağ Tıkla Sürükle</strong> : Haritada Kamerayı Kaydır<br/>
+            • <strong>Çimene / Yola Tıkla</strong> : Sıradaki Kuyruğu İptal Et (Karakteri durdurur)
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ekin Karlılık & Level Hesaplayıcı Modal -->
+  <div class="modal-backdrop" id="profitModal">
+    <div class="parchment-modal" style="max-width: 860px;">
+      <div class="parchment-header">
+        <h2>🌾 Ekin Karlılık & Seviye Hesaplayıcı (Saf Kar)</h2>
+        <button class="window-btn" id="closeProfitBtn">✕</button>
+      </div>
+
+      <!-- Level & Recommendations Banner -->
+      <div class="crop-calc-banner">
+        <div class="calc-controls-row">
+          <div class="level-input-box">
+            <label for="playerLevelInput">🏆 Çiftlik Seviyeniz:</label>
+            <input type="number" id="playerLevelInput" min="0" max="100" value="0" />
+            <span style="font-size:11px; color:#6a533c; font-weight:600;">(Seviyenize göre ekinler filtrelenir)</span>
+          </div>
+
+          <div style="display:flex; gap:6px; align-items:center;">
+            <button class="btn-action active" id="filterUnlockedBtn">✓ Sadece Açık Ekinler</button>
+            <input type="text" class="select-dropdown" id="cropSearchInput" style="width:140px;" placeholder="🔍 Ekin adı ara..." />
+          </div>
+        </div>
+
+        <!-- Highlight Recommendations -->
+        <div class="highlights-grid">
+          <div class="highlight-card gold-best">
+            <span class="highlight-title" style="color:#b56c00;">🥇 Seviyeniz İçin En Çok Altın (Saf Kar)</span>
+            <span class="highlight-crop" id="bestGoldCropName">Hesaplanıyor...</span>
+            <span class="highlight-stat" id="bestGoldCropStat" style="color:#b56c00;">--</span>
+          </div>
+          <div class="highlight-card">
+            <span class="highlight-title" style="color:#2b6cb0;">⭐ Seviyeniz İçin En Hızlı XP</span>
+            <span class="highlight-crop" id="bestXpCropName">Hesaplanıyor...</span>
+            <span class="highlight-stat" id="bestXpCropStat" style="color:#2b6cb0;">--</span>
+          </div>
+        </div>
+
+        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:2px;">
+          <span style="font-size:11px; font-weight:700; color:#54391d;">Sırala:</span>
+          <button class="btn-action active" id="sortGoldBtn">💰 Net Altın / Saat</button>
+          <button class="btn-action" id="sortXpBtn">⭐ XP / Saat</button>
+          <button class="btn-action" id="sortTimeBtn">⏱️ Süre</button>
+          <button class="btn-action" id="sortLvlBtn">🏅 Seviye</button>
+        </div>
+      </div>
+
+      <div class="parchment-scroll" id="cropsGrid"></div>
+    </div>
+  </div>
+
+  <!-- Account Switcher & Remember Login Modal -->
+  <div class="modal-backdrop" id="accountModal">
+    <div class="simple-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <h3 style="color:#9fe659;">👥 Hesap Yöneticisi & Otomatik Giriş</h3>
+        <button class="window-btn" id="closeAccountBtn">✕</button>
+      </div>
+
+      <p style="font-size:12px; color:#95b59e; margin-bottom:14px; line-height:1.4;">
+        Oturum çerezleri yerel olarak kalıcıdır (oturumunuz kapanmaz). Buradan varsayılan hesabınızı seçebilir ve hesaplar arası geçiş yapabilirsiniz.
+      </p>
+
+      <div id="accountsList"></div>
+
+      <div style="border-top:1px solid #2f5235; padding-top:12px; margin-top:12px;">
+        <h4 style="font-size:12px; color:#c4f796; margin-bottom:8px;">+ Yeni Hesap Ekle:</h4>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <input type="text" id="newAccountUser" class="select-dropdown" placeholder="Kullanıcı Adı" />
+          <input type="password" id="newAccountPass" class="select-dropdown" placeholder="Şifre (İsteğe bağlı)" />
+          <button class="btn-action" id="addAccountBtn" style="justify-content:center;">+ Hesabı Kaydet</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ========================================================
+    // CRITICAL: STOP EMSCRIPTEN / UNITY FROM BLOCKING TEXT INPUTS
+    // ========================================================
+    ['keydown', 'keyup', 'keypress'].forEach(type => {
+      document.addEventListener(type, (e) => {
+        const isInput = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable;
+        if (isInput) {
+          // Stop propagation so Unity's window listener NEVER receives it & NEVER calls preventDefault()!
+          e.stopPropagation();
+        }
+      }, true); // Capture phase!
+    });
+
+    // Ensure inputs get focus and blur the canvas to prevent focus theft
+    document.addEventListener('focusin', (e) => {
+      const isInput = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable;
+      if (isInput) {
+        const c = document.getElementById('unity-canvas');
+        if (c && document.activeElement !== c) c.blur();
+      }
+    });
+
+    ['mousedown', 'pointerdown'].forEach(type => {
+      document.addEventListener(type, (e) => {
+        const isInput = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable;
+        if (isInput) {
+          e.target.focus();
+        }
+      }, true);
+    });
+
+    // Prevent clicks inside modals from dispatching canvas events
+    document.querySelectorAll('.modal-backdrop, .parchment-modal, #notepad-window, .simple-card').forEach(el => {
+      el.addEventListener('mousedown', (e) => e.stopPropagation());
+      el.addEventListener('mouseup', (e) => e.stopPropagation());
+      el.addEventListener('click', (e) => e.stopPropagation());
+    });
+
+    // ========================================================
+    // 1. LIVE PERFORMANCE HUD (FPS & PING)
+    // ========================================================
+    let frames = 0;
+    let lastTime = performance.now();
+    const fpsBadge = document.getElementById('fps-counter');
+    function calculateFPS(now) {
+      frames++;
+      if (now - lastTime >= 1000) {
+        const fps = Math.round((frames * 1000) / (now - lastTime));
+        fpsBadge.textContent = `${fps} FPS`;
+        if (fps < 30) {
+          fpsBadge.style.color = '#ff6b6b';
+          fpsBadge.style.borderColor = 'rgba(255, 107, 107, 0.4)';
+        } else if (fps < 50) {
+          fpsBadge.style.color = '#f1c40f';
+          fpsBadge.style.borderColor = 'rgba(241, 196, 15, 0.4)';
+        } else {
+          fpsBadge.style.color = '#8be44a';
+          fpsBadge.style.borderColor = 'rgba(139, 228, 74, 0.3)';
+        }
+        frames = 0;
+        lastTime = now;
+      }
+      requestAnimationFrame(calculateFPS);
+    }
+    requestAnimationFrame(calculateFPS);
+
+    window.GameTelemetry = {
+      loaderProgress: () => {},
+      loaderReady: () => {},
+      loaderFailed: () => {},
+      setPlayer: () => {},
+      event: () => {}
+    };
+
+    function showToast(text) {
+      const toast = document.getElementById('toast-msg');
+      toast.textContent = text;
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 2400);
+    }
+
+    // ========================================================
+    // 2. ASPECT RATIO STAGE CONTROLLER (16:9 SABİTLEME)
+    // ========================================================
+    const stage = document.getElementById('unity-stage');
+    const canvas = document.querySelector('#unity-canvas');
+    let lock169 = true;
+    const TARGET_W = 16;
+    const TARGET_H = 9;
+
+    function resizeStage() {
+      const availW = window.innerWidth;
+      const availH = window.innerHeight;
+
+      if (lock169) {
+        const aspect = TARGET_W / TARGET_H;
+        let w = availW;
+        let h = w / aspect;
+        if (h > availH) {
+          h = availH;
+          w = h * aspect;
+        }
+        stage.style.width = Math.floor(w) + 'px';
+        stage.style.height = Math.floor(h) + 'px';
+      } else {
+        stage.style.width = '100vw';
+        stage.style.height = '100vh';
+      }
+    }
+
+    window.addEventListener('resize', resizeStage);
+    window.addEventListener('orientationchange', resizeStage);
+    resizeStage();
+
+    const aspectBtn = document.getElementById('aspectBtn');
+    aspectBtn.addEventListener('click', () => {
+      lock169 = !lock169;
+      aspectBtn.classList.toggle('active', lock169);
+      aspectBtn.textContent = lock169 ? '16:9 SABİT' : 'SERBEST BOYUT';
+      resizeStage();
+      showToast(lock169 ? '16:9 Sabitlendi (Butonlar Yerinde)' : 'Serbest Boyut Aktif');
+    });
+
+    // ========================================================
+    // 3. SMOOTH IN-GAME ZOOM & CAMERA RESET
+    // ========================================================
+    function sendZoomScroll(deltaY) {
+      const rect = canvas.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const ev = new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        clientX: cx,
+        clientY: cy,
+        screenX: cx,
+        screenY: cy,
+        deltaY: deltaY,
+        deltaMode: 0,
+        view: window
+      });
+      ev.__synthetic = true;
+      canvas.dispatchEvent(ev);
+    }
+
+    canvas.addEventListener('wheel', (e) => {
+      if (e.__synthetic) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+
+      const dir = Math.sign(e.deltaY);
+      if (dir === 0) return;
+      sendZoomScroll(dir * 120);
+    }, { passive: false, capture: true });
+
+    document.getElementById('zoomInBtn').addEventListener('click', () => {
+      sendZoomScroll(-140);
+      showToast('🔍 Yakınlaştırıldı');
+    });
+    document.getElementById('zoomOutBtn').addEventListener('click', () => {
+      sendZoomScroll(140);
+      showToast('🔍 Uzaklaştırıldı');
+    });
+    document.getElementById('resetZoomBtn').addEventListener('click', () => {
+      for (let i = 0; i < 4; i++) {
+        setTimeout(() => sendZoomScroll(-100), i * 30);
+      }
+      showToast('🎯 Kamera / Zum Sıfırlandı');
+    });
+
+    // ========================================================
+    // 4. SÜRÜKLE-İŞLE & GRID FIRING (BASILI TUTUP SÜR, GÜBRELE, EK, HASAT ET)
+    // ========================================================
+    let gridDragActive = true;
+    let isLeftMouseDown = false;
+    let isPanningCamera = false;
+    let isSpaceDown = false;
+    let lastClickX = -9999;
+    let lastClickY = -9999;
+    let lastClickTime = 0;
+
+    const dragStatusBadge = document.getElementById('dragStatusBadge');
+    const settingDragToggle = document.getElementById('settingDragToggle');
+
+    function toggleDragAssist() {
+      gridDragActive = !gridDragActive;
+      dragStatusBadge.classList.toggle('active-mode', gridDragActive);
+      dragStatusBadge.textContent = gridDragActive ? '⚡ Sürükle: AÇIK' : '⚡ Sürükle: KAPALI';
+      settingDragToggle.classList.toggle('active', gridDragActive);
+      settingDragToggle.textContent = gridDragActive ? 'AÇIK' : 'KAPALI';
+      showToast(gridDragActive 
+        ? 'Sürükle-İşle Aktif! (Sol tık basılı tutup sürükleyerek tarlaları işle. Gezinmek için Sağ Tıkla sürükle)'
+        : 'Standart Tıklama Moduna Dönüldü');
+    }
+    dragStatusBadge.addEventListener('click', toggleDragAssist);
+    settingDragToggle.addEventListener('click', toggleDragAssist);
+
+    function makeMouseEvent(type, x, y, button, buttons) {
+      const ev = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: x,
+        clientY: y,
+        screenX: x,
+        screenY: y,
+        button: button,
+        buttons: buttons,
+        view: window
+      });
+      ev.__synthetic = true;
+      return ev;
+    }
+
+    function dispatchDiscreteTileClick(x, y) {
+      canvas.dispatchEvent(makeMouseEvent('mousemove', x, y, 0, 0));
+      canvas.dispatchEvent(makeMouseEvent('mousedown', x, y, 0, 1));
+      setTimeout(() => {
+        canvas.dispatchEvent(makeMouseEvent('mouseup', x, y, 0, 0));
+        canvas.dispatchEvent(makeMouseEvent('click', x, y, 0, 0));
+      }, 16);
+    }
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') {
+        isSpaceDown = true;
+      }
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space') isSpaceDown = false;
+    });
+
+    canvas.addEventListener('mousedown', (e) => {
+      if (e.__synthetic) return;
+
+      // RIGHT CLICK (2) or MIDDLE CLICK (1) or SPACE+CLICK -> PAN THE CAMERA!
+      if (e.button === 2 || e.button === 1 || isSpaceDown) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        isPanningCamera = true;
+        canvas.dispatchEvent(makeMouseEvent('mousedown', e.clientX, e.clientY, 0, 1));
+        return;
+      }
+
+      // If user holds Ctrl on canvas: immediately cancel queue safely!
+      if (e.button === 0 && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        stopActionQueueSafely();
+        return;
+      }
+
+      // LEFT CLICK WITH GRID DRAG ACTIVE
+      if (e.button === 0 && gridDragActive) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        isLeftMouseDown = true;
+        lastClickX = e.clientX;
+        lastClickY = e.clientY;
+        lastClickTime = performance.now();
+        dispatchDiscreteTileClick(e.clientX, e.clientY);
+      }
+    }, true);
+
+    function stopActionQueueSafely() {
+      isLeftMouseDown = false;
+      const rect = canvas.getBoundingClientRect();
+      const cornerX = Math.round(rect.left + 12);
+      const cornerY = Math.round(rect.top + 12);
+      dispatchDiscreteTileClick(cornerX, cornerY);
+      showToast('🛑 Kuyruk İptal Edildi & Karakter Durduruldu');
+    }
+
+    const stopQueueHudBtn = document.getElementById('stopQueueHudBtn');
+    if (stopQueueHudBtn) {
+      stopQueueHudBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        stopActionQueueSafely();
+      });
+    }
+
+    window.addEventListener('mousemove', (e) => {
+      if (e.__synthetic) return;
+
+      if (isPanningCamera) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        canvas.dispatchEvent(makeMouseEvent('mousemove', e.clientX, e.clientY, 0, 1));
+        return;
+      }
+
+      if (isLeftMouseDown && gridDragActive) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+
+        const now = performance.now();
+        const dist = Math.hypot(e.clientX - lastClickX, e.clientY - lastClickY);
+
+        if (dist >= 14 && (now - lastClickTime >= 35)) {
+          if (dist >= 38) {
+            const midX = (lastClickX + e.clientX) / 2;
+            const midY = (lastClickY + e.clientY) / 2;
+            dispatchDiscreteTileClick(midX, midY);
+          }
+          lastClickX = e.clientX;
+          lastClickY = e.clientY;
+          lastClickTime = now;
+          dispatchDiscreteTileClick(e.clientX, e.clientY);
+        }
+      }
+    }, true);
+
+    window.addEventListener('mouseup', (e) => {
+      if (e.__synthetic) return;
+
+      if (isPanningCamera) {
+        isPanningCamera = false;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        canvas.dispatchEvent(makeMouseEvent('mouseup', e.clientX, e.clientY, 0, 0));
+        return;
+      }
+
+      if (isLeftMouseDown) {
+        isLeftMouseDown = false;
+        if (gridDragActive) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          canvas.dispatchEvent(makeMouseEvent('mouseup', e.clientX, e.clientY, 0, 0));
+        }
+      }
+    }, true);
+
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // ========================================================
+    // 5. AUDIO SYSTEM: MUTE (CTRL+M), UNFOCUS AUTO-MUTE, AMBIENCE
+    // ========================================================
+    let isMuted = false;
+    const quickMuteBtn = document.getElementById('quickMuteBtn');
+    const settingMuteBtn = document.getElementById('settingMuteBtn');
+
+    function toggleMute() {
+      isMuted = !isMuted;
+      quickMuteBtn.textContent = isMuted ? '🔇' : '🔊';
+      settingMuteBtn.textContent = isMuted ? '🔇 SUSTURULDU' : '🔊 AÇIK';
+      settingMuteBtn.classList.toggle('active', !isMuted);
+
+      if (window.__gameAudioCtx) {
+        if (isMuted) window.__gameAudioCtx.suspend();
+        else window.__gameAudioCtx.resume();
+      }
+      showToast(isMuted ? 'Oyun Sesi Kapatıldı' : 'Oyun Sesi Açıldı');
+    }
+    quickMuteBtn.addEventListener('click', toggleMute);
+    settingMuteBtn.addEventListener('click', toggleMute);
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        if (window.__gameAudioCtx && window.__gameAudioCtx.state === 'running') {
+          window.__gameAudioCtx.suspend();
+        }
+      } else {
+        if (!isMuted && window.__gameAudioCtx && window.__gameAudioCtx.state === 'suspended') {
+          window.__gameAudioCtx.resume();
+        }
+      }
+    });
+
+    function playHarvestChime() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(587.33, now);
+        osc.frequency.exponentialRampToValueAtTime(880.0, now + 0.25);
+        gain.gain.setValueAtTime(0.35, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 1.2);
+      } catch(e) {}
+    }
+
+    let ambienceActive = false;
+    let ambienceOsc1 = null, ambienceOsc2 = null, ambienceGain = null, ambienceCtx = null;
+    const ambienceBtn = document.getElementById('ambienceBtn');
+
+    function toggleAmbience() {
+      ambienceActive = !ambienceActive;
+      ambienceBtn.classList.toggle('active', ambienceActive);
+      ambienceBtn.textContent = ambienceActive ? '🎵 AÇIK' : '🎵 KAPALI';
+
+      if (ambienceActive) {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          ambienceCtx = new AudioCtx();
+          ambienceGain = ambienceCtx.createGain();
+          ambienceGain.gain.setValueAtTime(0.04, ambienceCtx.currentTime);
+
+          ambienceOsc1 = ambienceCtx.createOscillator();
+          ambienceOsc1.type = 'sine';
+          ambienceOsc1.frequency.setValueAtTime(196.00, ambienceCtx.currentTime);
+
+          ambienceOsc2 = ambienceCtx.createOscillator();
+          ambienceOsc2.type = 'triangle';
+          ambienceOsc2.frequency.setValueAtTime(293.66, ambienceCtx.currentTime);
+
+          ambienceOsc1.connect(ambienceGain);
+          ambienceOsc2.connect(ambienceGain);
+          ambienceGain.connect(ambienceCtx.destination);
+
+          ambienceOsc1.start();
+          ambienceOsc2.start();
+          showToast('🎵 Çiftlik Ambiyans Müziği Başlatıldı');
+        } catch(e) {}
+      } else {
+        if (ambienceOsc1) { ambienceOsc1.stop(); ambienceOsc2.stop(); }
+        if (ambienceCtx) ambienceCtx.close();
+        showToast('🎵 Ambiyans Müziği Durduruldu');
+      }
+    }
+    ambienceBtn.addEventListener('click', toggleAmbience);
+
+    // ========================================================
+    // 6. HASAT BİLDİRİM SİSTEMİ & SEKME BAŞLIĞI UYARISI
+    // ========================================================
+    let harvestTimerInterval = null;
+    let harvestEndTime = null;
+    let currentAlarmCropName = '';
+    const originalDocumentTitle = document.title;
+    const timerBadge = document.getElementById('harvestTimerBadge');
+    const timerText = document.getElementById('harvestTimerText');
+
+    if ('Notification' in window && Notification.permission === 'default') {
+      window.addEventListener('click', () => Notification.requestPermission(), { once: true });
+    }
+
+    function setHarvestAlarm(cropName, minutes) {
+      if ('Notification' in window && Notification.permission !== 'granted') {
+        Notification.requestPermission();
+      }
+
+      currentAlarmCropName = cropName;
+      harvestEndTime = Date.now() + minutes * 60 * 1000;
+      timerBadge.style.display = 'inline-flex';
+
+      if (harvestTimerInterval) clearInterval(harvestTimerInterval);
+      updateTimerDisplay();
+
+      harvestTimerInterval = setInterval(() => updateTimerDisplay(), 1000);
+      showToast(`⏰ "${cropName}" için ${minutes} dakikalık alarm kuruldu!`);
+      profitModal.classList.remove('active');
+    }
+
+    function updateTimerDisplay() {
+      const remainingMs = harvestEndTime - Date.now();
+      if (remainingMs <= 0) {
+        clearInterval(harvestTimerInterval);
+        timerBadge.style.display = 'none';
+        playHarvestChime();
+
+        // Flashing tab title alert for when user is watching video in another tab
+        document.title = `🌾 [HAZIR!] ${currentAlarmCropName || 'Ekinler'} - Farmer Reborn`;
+        window.addEventListener('focus', () => {
+          document.title = originalDocumentTitle;
+        }, { once: true });
+
+        if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+          new Notification('🌾 Farmer Reborn: Hasat Zamanı!', {
+            body: `${currentAlarmCropName || 'Ekinleriniz'} olgunlaştı! Tarlaya dönüp toplayabilirsiniz.`,
+            icon: 'TemplateData/favicon.ico'
+          });
+        }
+        showToast(`🎉 ${currentAlarmCropName} Hasat Zamanı Geldi!`);
+        return;
+      }
+
+      const totalSec = Math.floor(remainingMs / 1000);
+      const m = Math.floor(totalSec / 60);
+      const s = totalSec % 60;
+      timerText.textContent = `${m}:${s < 10 ? '0' : ''}${s}`;
+    }
+
+    // ========================================================
+    // 7. KARLILIK REHBERİ & LEVEL HESAPLAYICI (SAF KAR - 81 GERÇEK EKİN)
+    // ========================================================
+    function getCropInfo(c) {
+      const name = c.name_tr || c.name_en || ('Ekin #' + c.id);
+      let icon = '🌱';
+      const n = name.toLowerCase();
+      if (n.includes('havuç') || n.includes('carrot')) icon = '🥕';
+      else if (n.includes('patlıcan') || n.includes('eggplant')) icon = '🍆';
+      else if (n.includes('buğday') || n.includes('wheat') || n.includes('avena') || n.includes('arpa') || n.includes('çavdar') || n.includes('siyez')) icon = '🌾';
+      else if (n.includes('çilek') || n.includes('strawberr')) icon = '🍓';
+      else if (n.includes('domates') || n.includes('tomato')) icon = '🍅';
+      else if (n.includes('lale') || n.includes('tulip') || n.includes('gül') || n.includes('rose') || n.includes('çiçek') || n.includes('zambak')) icon = '🌷';
+      else if (n.includes('karpuz') || n.includes('watermelon')) icon = '🍉';
+      else if (n.includes('kavun') || n.includes('melon')) icon = '🍈';
+      else if (n.includes('mısır') || n.includes('corn')) icon = '🌽';
+      else if (n.includes('balkabağı') || n.includes('pumpkin')) icon = '🎃';
+      else if (n.includes('salatalık') || n.includes('cucumber') || n.includes('kabak')) icon = '🥒';
+      else if (n.includes('biber') || n.includes('pepper') || n.includes('chili')) icon = '🫑';
+      else if (n.includes('patates') || n.includes('potato')) icon = '🥔';
+      else if (n.includes('soğan') || n.includes('onion')) icon = '🧅';
+      else if (n.includes('lahana') || n.includes('marul') || n.includes('lettuce') || n.includes('cabbage') || n.includes('ıspanak')) icon = '🥬';
+      else if (n.includes('üzüm') || n.includes('grape') || n.includes('berry') || n.includes('böğürtlen') || n.includes('ahududu')) icon = '🍇';
+      else if (n.includes('ananas') || n.includes('pineapple')) icon = '🍍';
+      else if (n.includes('kahve') || n.includes('coffee') || n.includes('çay') || n.includes('tea')) icon = '☕';
+      else if (n.includes('ayçiçeği') || n.includes('sunflower')) icon = '🌻';
+      return { name, icon };
+    }
+
+    let allCrops = [];
+    let currentSort = 'gold';
+    let onlyUnlocked = true;
+
+    const playerLevelInput = document.getElementById('playerLevelInput');
+    const filterUnlockedBtn = document.getElementById('filterUnlockedBtn');
+    const bestGoldCropName = document.getElementById('bestGoldCropName');
+    const bestGoldCropStat = document.getElementById('bestGoldCropStat');
+    const bestXpCropName = document.getElementById('bestXpCropName');
+    const bestXpCropStat = document.getElementById('bestXpCropStat');
+
+    // Load saved level or default to 0
+    playerLevelInput.value = localStorage.getItem('farmer_player_level') || '0';
+
+    async function loadCropsData() {
+      try {
+        const resp = await fetch('crops_data.json');
+        allCrops = await resp.json();
+      } catch(e) {
+        allCrops = [
+          { id: 1017, name_tr: 'Buğday', name_en: 'Wheat', mins: 10, cost: 10, sell: 21, xp: 1, level: 0, net_gold: 11, gold_per_hr: 66, xp_per_hr: 6 },
+          { id: 1016, name_tr: 'Patlıcan', name_en: 'Eggplant', mins: 30, cost: 15, sell: 28, xp: 2, level: 0, net_gold: 13, gold_per_hr: 26, xp_per_hr: 4 },
+          { id: 1015, name_tr: 'Çilek', name_en: 'Strawberries', mins: 60, cost: 20, sell: 36, xp: 3, level: 0, net_gold: 16, gold_per_hr: 16, xp_per_hr: 3 },
+          { id: 1060, name_tr: 'Havuç', name_en: 'Carrot', mins: 2880, cost: 235, sell: 696, xp: 60, level: 44, net_gold: 461, gold_per_hr: 9.6, xp_per_hr: 1.25 }
+        ];
+      }
+      renderCrops();
+    }
+    loadCropsData();
+
+    function formatDuration(mins) {
+      if (mins < 60) return `${mins} dk`;
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      return m > 0 ? `${h} sa ${m} dk` : `${h} saat`;
+    }
+
+    function renderCrops() {
+      const userLevel = parseInt(playerLevelInput.value) || 0;
+      localStorage.setItem('farmer_player_level', userLevel);
+
+      const query = document.getElementById('cropSearchInput').value.toLowerCase().trim();
+      const grid = document.getElementById('cropsGrid');
+      grid.innerHTML = '';
+
+      // Calculate best recommendations for current level
+      const unlockedCrops = allCrops.filter(c => c.level <= userLevel);
+      if (unlockedCrops.length > 0) {
+        const bestGold = [...unlockedCrops].sort((a,b) => b.gold_per_hr - a.gold_per_hr)[0];
+        const bestXp = [...unlockedCrops].sort((a,b) => b.xp_per_hr - a.xp_per_hr)[0];
+
+        const bgInfo = getCropInfo(bestGold);
+        const bxInfo = getCropInfo(bestXp);
+
+        bestGoldCropName.textContent = `${bgInfo.icon} ${bgInfo.name}`;
+        bestGoldCropStat.textContent = `+${bestGold.gold_per_hr} Saf Altın/Saat (${formatDuration(bestGold.mins)})`;
+
+        bestXpCropName.textContent = `${bxInfo.icon} ${bxInfo.name}`;
+        bestXpCropStat.textContent = `+${bestXp.xp_per_hr} XP/Saat (${formatDuration(bestXp.mins)})`;
+      } else {
+        bestGoldCropName.textContent = 'Ekin bulunamadı';
+        bestGoldCropStat.textContent = '--';
+        bestXpCropName.textContent = 'Ekin bulunamadı';
+        bestXpCropStat.textContent = '--';
+      }
+
+      let list = [...allCrops];
+      if (onlyUnlocked) {
+        list = list.filter(c => c.level <= userLevel);
+      }
+
+      if (currentSort === 'gold') list.sort((a,b) => b.gold_per_hr - a.gold_per_hr);
+      else if (currentSort === 'xp') list.sort((a,b) => b.xp_per_hr - a.xp_per_hr);
+      else if (currentSort === 'time') list.sort((a,b) => a.mins - b.mins);
+      else if (currentSort === 'level') list.sort((a,b) => a.level - b.level);
+
+      list.forEach(c => {
+        const info = getCropInfo(c);
+        const searchTarget = `${info.name} ${c.name_en || ''} ${c.level}`.toLowerCase();
+        if (query && !searchTarget.includes(query)) {
+          return;
+        }
+
+        const isLocked = c.level > userLevel;
+        const card = document.createElement('div');
+        card.className = 'crop-card' + (isLocked ? ' locked' : '');
+        card.innerHTML = `
+          <div class="crop-header">
+            <span class="crop-name">${info.icon} ${info.name}</span>
+            <span class="crop-lvl">${isLocked ? '🔒 ' : ''}Sv. ${c.level}</span>
+          </div>
+          <div class="crop-info-grid">
+            <div class="crop-info-item">
+              <span class="crop-info-label">⏱️ Büyüme:</span>
+              <span class="crop-info-val">${formatDuration(c.mins)}</span>
+            </div>
+            <div class="crop-info-item">
+              <span class="crop-info-label">💰 Maliyet:</span>
+              <span class="crop-info-val">${c.cost}</span>
+            </div>
+            <div class="crop-info-item">
+              <span class="crop-info-label">🌾 Hasat:</span>
+              <span class="crop-info-val">${c.sell}</span>
+            </div>
+            <div class="crop-info-item">
+              <span class="crop-info-label">✨ Saf Kar:</span>
+              <span class="crop-info-val" style="color:#2e7d32; font-weight:800;">+${c.net_gold} 💰</span>
+            </div>
+          </div>
+          <div class="crop-profit-banner">
+            <div class="profit-item">
+              <span class="profit-label">SAF ALTIN / SAAT</span>
+              <span class="profit-val-gold">+${c.gold_per_hr} 💰</span>
+            </div>
+            <div class="profit-item">
+              <span class="profit-label">XP / SAAT</span>
+              <span class="profit-val-xp">+${c.xp_per_hr} ⭐</span>
+            </div>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
+            <button class="btn-action" style="font-size:11px; padding:3px 8px;" onclick="setAlarm('${info.name}', ${c.mins})">
+              ⏰ Hasat Alarmı Kur
+            </button>
+            <span style="font-size:11px; color:#777;">ID: #${c.id}</span>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+    }
+
+    playerLevelInput.addEventListener('input', renderCrops);
+    filterUnlockedBtn.addEventListener('click', () => {
+      onlyUnlocked = !onlyUnlocked;
+      filterUnlockedBtn.classList.toggle('active', onlyUnlocked);
+      filterUnlockedBtn.textContent = onlyUnlocked ? '✓ Sadece Açık Ekinler' : 'Tüm Ekinleri Göster';
+      renderCrops();
+    });
+
+    const profitModal = document.getElementById('profitModal');
+    const quickProfitBtn = document.getElementById('quickProfitBtn');
+    const closeProfitBtn = document.getElementById('closeProfitBtn');
+    const btnOpenProfitFromSettings = document.getElementById('btnOpenProfitFromSettings');
+
+    function toggleProfitModal() {
+      profitModal.classList.toggle('active');
+      if (profitModal.classList.contains('active')) settingsModal.classList.remove('active');
+    }
+    quickProfitBtn.addEventListener('click', toggleProfitModal);
+    closeProfitBtn.addEventListener('click', toggleProfitModal);
+    btnOpenProfitFromSettings.addEventListener('click', toggleProfitModal);
+
+    document.getElementById('cropSearchInput').addEventListener('input', renderCrops);
+    document.getElementById('sortGoldBtn').addEventListener('click', (e) => {
+      currentSort = 'gold';
+      document.querySelectorAll('#profitModal .btn-action').forEach(b => {
+        if (b.id.startsWith('sort')) b.classList.remove('active');
+      });
+      e.target.classList.add('active');
+      renderCrops();
+    });
+    document.getElementById('sortXpBtn').addEventListener('click', (e) => {
+      currentSort = 'xp';
+      document.querySelectorAll('#profitModal .btn-action').forEach(b => {
+        if (b.id.startsWith('sort')) b.classList.remove('active');
+      });
+      e.target.classList.add('active');
+      renderCrops();
+    });
+    document.getElementById('sortTimeBtn').addEventListener('click', (e) => {
+      currentSort = 'time';
+      document.querySelectorAll('#profitModal .btn-action').forEach(b => {
+        if (b.id.startsWith('sort')) b.classList.remove('active');
+      });
+      e.target.classList.add('active');
+      renderCrops();
+    });
+    document.getElementById('sortLvlBtn').addEventListener('click', (e) => {
+      currentSort = 'level';
+      document.querySelectorAll('#profitModal .btn-action').forEach(b => {
+        if (b.id.startsWith('sort')) b.classList.remove('active');
+      });
+      e.target.classList.add('active');
+      renderCrops();
+    });
+
+    // ========================================================
+    // 8. SETTINGS MODAL CONTROLS
+    // ========================================================
+    const settingsModal = document.getElementById('settingsModal');
+    const openSettingsBtn = document.getElementById('openSettingsBtn');
+    const closeSettingsBtn = document.getElementById('closeSettingsBtn');
+
+    function toggleSettingsModal() {
+      settingsModal.classList.toggle('active');
+      if (settingsModal.classList.contains('active')) {
+        profitModal.classList.remove('active');
+        accountModal.classList.remove('active');
+      }
+    }
+    openSettingsBtn.addEventListener('click', toggleSettingsModal);
+    closeSettingsBtn.addEventListener('click', toggleSettingsModal);
+
+    // ========================================================
+    // 9. DRAGGABLE & RESIZABLE NOTEPAD
+    // ========================================================
+    const notepadWindow = document.getElementById('notepad-window');
+    const quickNotepadBtn = document.getElementById('quickNotepadBtn');
+    const notepadHeader = document.getElementById('notepad-header');
+    const notepadTextarea = document.getElementById('notepad-textarea');
+    const notepadClose = document.getElementById('notepad-close');
+    const notepadClear = document.getElementById('notepad-clear');
+
+    const NOTE_KEY = 'farmer_reborn_notes';
+    notepadTextarea.value = localStorage.getItem(NOTE_KEY) || '';
+    notepadTextarea.addEventListener('input', () => {
+      localStorage.setItem(NOTE_KEY, notepadTextarea.value);
+    });
+
+    quickNotepadBtn.addEventListener('click', () => notepadWindow.classList.toggle('active'));
+    notepadClose.addEventListener('click', () => notepadWindow.classList.remove('active'));
+    notepadClear.addEventListener('click', () => {
+      if (confirm('Not defterini temizlemek istediğinizden emin misiniz?')) {
+        notepadTextarea.value = '';
+        localStorage.removeItem(NOTE_KEY);
+      }
+    });
+
+    let isDraggingNotepad = false;
+    let dragStartX = 0, dragStartY = 0, initialLeft = 0, initialTop = 0;
+
+    notepadHeader.addEventListener('mousedown', (e) => {
+      if (e.target.tagName === 'BUTTON') return;
+      isDraggingNotepad = true;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      const rect = notepadWindow.getBoundingClientRect();
+      initialLeft = rect.left;
+      initialTop = rect.top;
+      document.body.style.userSelect = 'none';
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!isDraggingNotepad) return;
+      notepadWindow.style.left = `${initialLeft + (e.clientX - dragStartX)}px`;
+      notepadWindow.style.top = `${initialTop + (e.clientY - dragStartY)}px`;
+      notepadWindow.style.right = 'auto';
+    });
+
+    window.addEventListener('mouseup', () => {
+      isDraggingNotepad = false;
+      document.body.style.userSelect = '';
+    });
+
+    // ========================================================
+    // 10. AFK KORUYUCU & CANLI PİNG ÖLÇÜCÜ
+    // ========================================================
+    const pingBadge = document.getElementById('ping-badge');
+    async function checkPingAndKeepAlive() {
+      const t0 = performance.now();
+      try {
+        // Query crop_config table to keep connection active and measure latency
+        const resp = await fetch('/game/spacetimedb/v1/database/ventrue-farmer-db/sql', {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain' },
+          body: 'SELECT crop_id FROM crop_config LIMIT 1'
+        });
+        const latency = Math.round(performance.now() - t0);
+        if (resp.ok) {
+          pingBadge.textContent = `⚡ ${latency}ms`;
+          pingBadge.style.color = latency < 60 ? '#8be44a' : latency < 120 ? '#f1c40f' : '#ff6b6b';
+        } else {
+          pingBadge.textContent = `⚡ ${latency}ms`;
+        }
+      } catch(e) {
+        pingBadge.textContent = '⚡ Offline';
+        pingBadge.style.color = '#ff6b6b';
+      }
+    }
+    setInterval(checkPingAndKeepAlive, 35000);
+    checkPingAndKeepAlive();
+
+    // ========================================================
+    // 11. MULTI-ACCOUNT SWITCHER & REMEMBER LOGIN
+    // ========================================================
+    const accountModal = document.getElementById('accountModal');
+    const closeAccountBtn = document.getElementById('closeAccountBtn');
+    const accountsList = document.getElementById('accountsList');
+    const addAccountBtn = document.getElementById('addAccountBtn');
+    const newAccountUser = document.getElementById('newAccountUser');
+    const newAccountPass = document.getElementById('newAccountPass');
+    const btnOpenAccountFromSettings = document.getElementById('btnOpenAccountFromSettings');
+
+    function getAccounts() {
+      try { return JSON.parse(localStorage.getItem('farmer_accounts_v2') || '[]'); } catch(e) { return []; }
+    }
+    function saveAccounts(accs) {
+      localStorage.setItem('farmer_accounts_v2', JSON.stringify(accs));
+    }
+
+    window.__captureLoginAccount = function(username, password) {
+      if (!username) return;
+      const accs = getAccounts();
+      const existing = accs.find(a => a.username.toLowerCase() === username.toLowerCase());
+      if (existing) {
+        if (password) existing.password = password;
+      } else {
+        accs.push({
+          username: username,
+          password: password || '',
+          isDefault: accs.length === 0
+        });
+      }
+      saveAccounts(accs);
+      localStorage.setItem('farmer_last_user', username);
+    };
+
+    function renderAccounts() {
+      const accs = getAccounts();
+      accountsList.innerHTML = '';
+      if (accs.length === 0) {
+        accountsList.innerHTML = '<p style="font-size:12px; color:#888;">Henüz kayıtlı hesap yok. Oyuna giriş yaptığınızda hesabınız buraya otomatik kaydedilir.</p>';
+        return;
+      }
+      accs.forEach((acc, idx) => {
+        const item = document.createElement('div');
+        item.className = 'account-item';
+        item.innerHTML = `
+          <div style="display:flex; align-items:center;">
+            <span>🌾 <strong>${acc.username}</strong></span>
+            ${acc.isDefault ? '<span class="account-badge-default">VARSAYILAN</span>' : ''}
+          </div>
+          <div style="display:flex; gap:6px;">
+            ${!acc.isDefault ? `<button class="btn-action" style="padding:3px 8px; font-size:11px;" onclick="setDefaultAccount(${idx})">⭐ Varsayılan Yap</button>` : ''}
+            <button class="btn-action" style="padding:3px 8px; font-size:11px; background:#a33;" onclick="deleteAccount(${idx})">🗑️</button>
+          </div>
+        `;
+        accountsList.appendChild(item);
+      });
+    }
+
+    window.setDefaultAccount = function(idx) {
+      const accs = getAccounts();
+      accs.forEach((a, i) => a.isDefault = (i === idx));
+      saveAccounts(accs);
+      renderAccounts();
+      showToast(`⭐ Varsayılan hesap ayarlandı: ${accs[idx].username}`);
+    };
+
+    window.deleteAccount = function(idx) {
+      const accs = getAccounts();
+      accs.splice(idx, 1);
+      saveAccounts(accs);
+      renderAccounts();
+    };
+
+    btnOpenAccountFromSettings.addEventListener('click', () => {
+      renderAccounts();
+      accountModal.classList.add('active');
+      settingsModal.classList.remove('active');
+    });
+    closeAccountBtn.addEventListener('click', () => accountModal.classList.remove('active'));
+    addAccountBtn.addEventListener('click', () => {
+      const name = newAccountUser.value.trim();
+      const pass = newAccountPass.value.trim();
+      if (!name) return;
+      window.__captureLoginAccount(name, pass);
+      newAccountUser.value = '';
+      newAccountPass.value = '';
+      renderAccounts();
+      showToast(`Hesap eklendi: ${name}`);
+    });
+
+    // ========================================================
+    // 12. SAFE HOTKEYS: REQUIRES CTRL / CMD (NO CHAT CONFLICTS!)
+    // ========================================================
+    window.addEventListener('keydown', (e) => {
+      const isInput = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable;
+      if (e.key === 'Escape') {
+        const anyModalOpen = settingsModal.classList.contains('active') ||
+                             profitModal.classList.contains('active') ||
+                             accountModal.classList.contains('active') ||
+                             notepadWindow.classList.contains('active');
+        settingsModal.classList.remove('active');
+        profitModal.classList.remove('active');
+        accountModal.classList.remove('active');
+        notepadWindow.classList.remove('active');
+        if (!anyModalOpen && typeof stopActionQueueSafely === 'function') {
+          stopActionQueueSafely();
+        }
+        return;
+      }
+
+      // User must hold Ctrl or Cmd for shortcuts!
+      if (!e.ctrlKey && !e.metaKey) return;
+      if (isInput) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'h') {
+        e.preventDefault();
+        toggleDragAssist();
+      } else if (key === 's') {
+        e.preventDefault();
+        toggleSettingsModal();
+      } else if (key === 'k') {
+        e.preventDefault();
+        toggleProfitModal();
+      } else if (key === 'n') {
+        e.preventDefault();
+        notepadWindow.classList.toggle('active');
+      } else if (key === 'm') {
+        e.preventDefault();
+        toggleMute();
+      } else if (key === 'f') {
+        e.preventDefault();
+        document.getElementById('fullscreenBtn').click();
+      } else if (key === 'r') {
+        e.preventDefault();
+        document.getElementById('resetZoomBtn').click();
+      }
+    });
+
+    // ========================================================
+    // 13. UNITY ENGINE STARTUP & QUALITY SYSTEM
+    // ========================================================
+    const loadingOverlay = document.querySelector('#loading-overlay');
+    const progressFill = document.querySelector('#progress-fill');
+    const progressLabel = document.querySelector('#progress-label');
+    const statusMsg = document.querySelector('#status-msg');
+    const dprSelect = document.querySelector('#dprSelect');
+    const fullscreenBtn = document.querySelector('#fullscreenBtn');
+
+    const STORAGE_KEY = 'farmer_reborn_dpr';
+    const savedSetting = localStorage.getItem(STORAGE_KEY) || '1.0';
+    dprSelect.value = savedSetting;
+
+    function getCurrentDpr() {
+      return parseFloat(dprSelect.value) || 1.0;
+    }
+
+    const buildUrl = 'Build';
+    const loaderUrl = buildUrl + '/GGFWGL.20261020102358.loader.js';
+
+    const config = {
+      dataUrl: buildUrl + '/GGFWGL.20261020102358.data.unityweb',
+      frameworkUrl: buildUrl + '/GGFWGL.20261020102358.framework.js.unityweb',
+      codeUrl: buildUrl + '/GGFWGL.20261020102358.wasm.unityweb',
+      streamingAssetsUrl: 'StreamingAssets',
+      companyName: 'Goodgame Farmer',
+      productName: 'Goodgame Farmer',
+      productVersion: '0.0.1',
+      showBanner: () => {},
+      devicePixelRatio: getCurrentDpr()
+    };
+
+    function applyQualitySetting(val) {
+      const dpr = parseFloat(val) || 1.0;
+      localStorage.setItem(STORAGE_KEY, val);
+      config.devicePixelRatio = dpr;
+
+      if (window.MyGameInstance) {
+        if (window.MyGameInstance.Module) {
+          window.MyGameInstance.Module.devicePixelRatio = dpr;
+        }
+        const rect = canvas.getBoundingClientRect();
+        canvas.width = Math.floor(rect.width * dpr);
+        canvas.height = Math.floor(rect.height * dpr);
+        window.dispatchEvent(new Event('resize'));
+        showToast(`Kalite Ayarlandı: ${val}x (Kayıt Edildi)`);
+      }
+    }
+
+    dprSelect.addEventListener('change', () => {
+      applyQualitySetting(dprSelect.value);
+    });
+
+    fullscreenBtn.addEventListener('click', () => {
+      if (window.MyGameInstance && window.MyGameInstance.SetFullscreen) {
+        window.MyGameInstance.SetFullscreen(1);
+      } else {
+        const elem = document.documentElement;
+        if (!document.fullscreenElement) {
+          elem.requestFullscreen().catch(err => alert(err.message));
+        } else {
+          document.exitFullscreen();
+        }
+      }
+    });
+
+    const script = document.createElement('script');
+    script.src = loaderUrl;
+    script.onload = () => {
+      statusMsg.textContent = 'Motor başlatılıyor...';
+      createUnityInstance(canvas, config, (progress) => {
+        const pct = Math.round(100 * progress);
+        progressFill.style.width = pct + '%';
+        progressLabel.textContent = pct + '%';
+        if (pct >= 90) {
+          statusMsg.textContent = 'Oyun hazırlanıyor, az kaldı...';
+        }
+      }).then((instance) => {
+        window.MyGameInstance = instance;
+        progressFill.style.width = '100%';
+        progressLabel.textContent = '100%';
+        statusMsg.textContent = 'Hazır!';
+
+        setTimeout(() => {
+          applyQualitySetting(dprSelect.value);
+          loadingOverlay.classList.add('hidden');
+          setTimeout(() => loadingOverlay.remove(), 600);
+          resizeStage();
+        }, 300);
+      }).catch((err) => {
+        statusMsg.textContent = 'Yükleme hatası: ' + err;
+      });
+    };
+    script.onerror = () => {
+      statusMsg.textContent = 'loader.js yüklenemedi.';
+    };
+    document.body.appendChild(script);
+  </script>
+</body>
+</html>

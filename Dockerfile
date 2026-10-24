@@ -1,0 +1,15 @@
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+ENV PORT=5555
+ENV DOCKER_CONTAINER=1
+
+WORKDIR /app
+
+# Copy application and game assets
+COPY . /app
+
+EXPOSE 5555
+
+CMD ["python3", "server.py"]
