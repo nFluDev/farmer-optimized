@@ -1172,7 +1172,9 @@
     dragStatusBadge.addEventListener('click', toggleDragAssist);
     settingDragToggle.addEventListener('click', toggleDragAssist);
 
-    function makeMouseEvent(type, x, y, button, buttons) {
+    let lastPanX = 0, lastPanY = 0;
+
+    function makeMouseEvent(type, x, y, button, buttons, movementX = 0, movementY = 0) {
       const ev = new MouseEvent(type, {
         bubbles: true,
         cancelable: true,
@@ -1180,6 +1182,8 @@
         clientY: y,
         screenX: x,
         screenY: y,
+        movementX: movementX,
+        movementY: movementY,
         button: button,
         buttons: buttons,
         view: window
@@ -1214,6 +1218,8 @@
         e.preventDefault();
         e.stopImmediatePropagation();
         isPanningCamera = true;
+        lastPanX = e.clientX;
+        lastPanY = e.clientY;
         canvas.dispatchEvent(makeMouseEvent('mousedown', e.clientX, e.clientY, 0, 1));
         return;
       }
@@ -1261,7 +1267,17 @@
       if (isPanningCamera) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        canvas.dispatchEvent(makeMouseEvent('mousemove', e.clientX, e.clientY, 0, 1));
+
+        let dx = e.movementX;
+        let dy = e.movementY;
+        if (typeof dx === 'undefined' || (dx === 0 && dy === 0)) {
+          dx = e.clientX - lastPanX;
+          dy = e.clientY - lastPanY;
+        }
+        lastPanX = e.clientX;
+        lastPanY = e.clientY;
+
+        canvas.dispatchEvent(makeMouseEvent('mousemove', e.clientX, e.clientY, 0, 1, dx, dy));
         return;
       }
 
@@ -1306,6 +1322,11 @@
         }
       }
     }, true);
+
+    window.addEventListener('blur', () => {
+      isPanningCamera = false;
+      isLeftMouseDown = false;
+    });
 
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
