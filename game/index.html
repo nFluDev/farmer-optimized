@@ -79,6 +79,28 @@
           }
         }
         this.__farmerUrl = url;
+
+        if (typeof url === 'string' && (url.includes('auth/login') || url.includes('api/auth'))) {
+          this.addEventListener('load', function() {
+            try {
+              if (this.status >= 200 && this.status < 300 && this.responseText) {
+                const data = JSON.parse(this.responseText);
+                if (data && data.idToken) {
+                  window.__gameAuthToken = 'Bearer ' + data.idToken;
+                  const lastUser = localStorage.getItem('farmer_last_user');
+                  const session = {
+                    idToken: data.idToken,
+                    refreshToken: data.refreshToken,
+                    expiresAt: Date.now() + (data.expiresIn || 86400) * 1000,
+                    loginName: lastUser || null
+                  };
+                  localStorage.setItem('vp_website_session', JSON.stringify(session));
+                }
+              }
+            } catch(e) {}
+          });
+        }
+
         return origOpen.call(this, method, url, ...rest);
       };
 
@@ -1253,17 +1275,14 @@
         return;
       }
 
-      // LEFT CLICK WITH GRID DRAG ACTIVE
-      if (e.button === 0 && gridDragActive) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
+      // Track left mouse button for drag assist (never block native clicks!)
+      if (e.button === 0) {
         isLeftMouseDown = true;
         lastClickX = e.clientX;
         lastClickY = e.clientY;
         lastClickTime = performance.now();
-        dispatchDiscreteTileClick(e.clientX, e.clientY);
       }
-      // Note: Right-click (button 2) and middle-click (button 1) pass directly to Unity for native camera drag!
+      // Note: Left clicks, right clicks, and middle clicks pass directly to Unity!
     }, true);
 
     function stopActionQueueSafely() {
@@ -1300,37 +1319,23 @@
       if (e.__synthetic) return;
 
       if (isLeftMouseDown && gridDragActive) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-
-        const now = performance.now();
         const dist = Math.hypot(e.clientX - lastClickX, e.clientY - lastClickY);
-
-        if (dist >= 14 && (now - lastClickTime >= 35)) {
-          if (dist >= 38) {
-            const midX = (lastClickX + e.clientX) / 2;
-            const midY = (lastClickY + e.clientY) / 2;
-            dispatchDiscreteTileClick(midX, midY);
+        // Only trigger multi-tile assist when actively dragging across tiles
+        if (dist >= 20) {
+          const now = performance.now();
+          if (now - lastClickTime >= 35) {
+            lastClickX = e.clientX;
+            lastClickY = e.clientY;
+            lastClickTime = now;
+            dispatchDiscreteTileClick(e.clientX, e.clientY);
           }
-          lastClickX = e.clientX;
-          lastClickY = e.clientY;
-          lastClickTime = now;
-          dispatchDiscreteTileClick(e.clientX, e.clientY);
         }
       }
     }, true);
 
     window.addEventListener('mouseup', (e) => {
       if (e.__synthetic) return;
-
-      if (isLeftMouseDown) {
-        isLeftMouseDown = false;
-        if (gridDragActive) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          canvas.dispatchEvent(makeMouseEvent('mouseup', e.clientX, e.clientY, 0, 0));
-        }
-      }
+      isLeftMouseDown = false;
     }, true);
 
     window.addEventListener('blur', () => {

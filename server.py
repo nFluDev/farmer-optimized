@@ -108,13 +108,14 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                     LAST_AUTH_HEADER = v
 
         req = urllib.request.Request(target_url, data=body, headers=headers, method=method)
+        skip_resp_headers = {'transfer-encoding', 'content-length', 'access-control-allow-origin', 'connection', 'server', 'date'}
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:
                 resp_body = resp.read()
                 self.send_response(resp.status)
                 for k, v in resp.getheaders():
                     k_lower = k.lower()
-                    if k_lower not in ['transfer-encoding', 'content-length', 'access-control-allow-origin']:
+                    if k_lower not in skip_resp_headers:
                         if k_lower == 'set-cookie':
                             # Strip remote domain so localhost can save and persist session cookies
                             v_clean = re.sub(r'Domain=[^;]+;?\s*', '', v, flags=re.IGNORECASE)
@@ -130,7 +131,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             self.send_response(e.code)
             for k, v in e.headers.items():
                 k_lower = k.lower()
-                if k_lower not in ['transfer-encoding', 'content-length', 'access-control-allow-origin']:
+                if k_lower not in skip_resp_headers:
                     if k_lower == 'set-cookie':
                         v_clean = re.sub(r'Domain=[^;]+;?\s*', '', v, flags=re.IGNORECASE)
                         v_clean = re.sub(r'Secure;?\s*', '', v_clean, flags=re.IGNORECASE)
