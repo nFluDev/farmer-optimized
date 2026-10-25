@@ -71,11 +71,25 @@
               targetUrl = targetUrl.replace(/^wss?:\/\/farmerreborn\.de/, wsProto + '//' + location.host);
               console.log('🌾 Proxied WebSocket connection to same-origin:', targetUrl);
             }
-            if (protocols !== undefined) {
+            if (protocols && protocols !== '') {
               super(targetUrl, protocols);
             } else {
               super(targetUrl);
             }
+            this.addEventListener('open', () => {
+              console.log('🌾 WebSocket Bağlandı:', targetUrl);
+              if (window.__showGameToast) window.__showGameToast('📡 Oyun sunucusuna bağlanıldı');
+            });
+            this.addEventListener('error', (e) => {
+              console.error('🌾 WebSocket Hatası:', e);
+              if (window.__showGameToast) window.__showGameToast('⚠️ WebSocket bağlantı hatası');
+            });
+            this.addEventListener('close', (e) => {
+              console.warn('🌾 WebSocket Kapandı:', e.code, e.reason);
+              if (window.__showGameToast && e.code !== 1000) {
+                window.__showGameToast(`🔌 Bağlantı koptu (${e.code})`);
+              }
+            });
           }
         };
       }
@@ -104,6 +118,7 @@
           this.addEventListener('load', function() {
             try {
               if (this.status >= 200 && this.status < 300 && this.responseText) {
+                if (window.__showGameToast) window.__showGameToast('✅ Şifre doğrulandı, sunucuya bağlanılıyor...');
                 const data = JSON.parse(this.responseText);
                 if (data && data.idToken) {
                   window.__gameAuthToken = 'Bearer ' + data.idToken;
@@ -116,6 +131,8 @@
                   };
                   localStorage.setItem('vp_website_session', JSON.stringify(session));
                 }
+              } else if (this.status === 401) {
+                if (window.__showGameToast) window.__showGameToast('❌ Hatalı kullanıcı adı veya şifre');
               }
             } catch(e) {}
           });
@@ -1125,10 +1142,14 @@
 
     function showToast(text) {
       const toast = document.getElementById('toast-msg');
-      toast.textContent = text;
-      toast.classList.add('show');
-      setTimeout(() => toast.classList.remove('show'), 2400);
+      if (toast) {
+        toast.textContent = text;
+        toast.classList.add('show');
+        setTimeout(() => toast.classList.remove('show'), 3000);
+      }
+      console.log('🌾 [TOAST]', text);
     }
+    window.__showGameToast = showToast;
 
     // ========================================================
     // 2. ASPECT RATIO STAGE CONTROLLER (16:9 SABİTLEME)

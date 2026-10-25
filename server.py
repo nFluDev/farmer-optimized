@@ -203,19 +203,27 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                     global LAST_AUTH_HEADER
                     LAST_AUTH_HEADER = v
 
+        is_auth = any(term in path for term in ['auth', 'login', 'token', 'identity'])
+        if is_auth:
+            has_auth = 'yes' if any(k.lower() == 'authorization' for k in self.headers) else 'no'
+            self.log_message(f"🔑 [AUTH PROXY] {method} {path} -> {target_url} (AuthHeader: {has_auth})")
+
         req = urllib.request.Request(target_url, data=body, headers=headers, method=method)
         skip_resp_headers = {'transfer-encoding', 'content-length', 'access-control-allow-origin', 'connection', 'server', 'date'}
+        is_secure = self.headers.get('X-Forwarded-Proto') == 'https' or os.environ.get('DOCKER_CONTAINER') == '1'
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:
                 resp_body = resp.read()
+                if is_auth:
+                    self.log_message(f"🔑 [AUTH PROXY] HTTP {resp.status} ({len(resp_body)} bytes): {resp_body[:160].decode('utf-8', errors='ignore')}")
                 self.send_response(resp.status)
                 for k, v in resp.getheaders():
                     k_lower = k.lower()
                     if k_lower not in skip_resp_headers:
                         if k_lower == 'set-cookie':
-                            # Strip remote domain so localhost can save and persist session cookies
                             v_clean = re.sub(r'Domain=[^;]+;?\s*', '', v, flags=re.IGNORECASE)
-                            v_clean = re.sub(r'Secure;?\s*', '', v_clean, flags=re.IGNORECASE)
+                            if not is_secure:
+                                v_clean = re.sub(r'Secure;?\s*', '', v_clean, flags=re.IGNORECASE)
                             self.send_header('Set-Cookie', v_clean)
                         else:
                             self.send_header(k, v)
@@ -229,13 +237,16 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             return
         except urllib.error.HTTPError as e:
             err_body = e.read()
+            if is_auth:
+                self.log_message(f"❌ [AUTH PROXY] HTTP {e.code}: {err_body[:160].decode('utf-8', errors='ignore')}")
             self.send_response(e.code)
             for k, v in e.headers.items():
                 k_lower = k.lower()
                 if k_lower not in skip_resp_headers:
                     if k_lower == 'set-cookie':
                         v_clean = re.sub(r'Domain=[^;]+;?\s*', '', v, flags=re.IGNORECASE)
-                        v_clean = re.sub(r'Secure;?\s*', '', v_clean, flags=re.IGNORECASE)
+                        if not is_secure:
+                            v_clean = re.sub(r'Secure;?\s*', '', v_clean, flags=re.IGNORECASE)
                         self.send_header('Set-Cookie', v_clean)
                     else:
                         self.send_header(k, v)
@@ -319,8 +330,14 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
         if '/root/Addressables/' in clean_path:
             clean_path = clean_path.replace('/root/Addressables/', '/Addressables/')
 
-        # Handle root or /game paths to index.html
-        if clean_path in ['/', '/game', '/game/']:
+        # Redirect root / or /game to /game/ so Unity runs with correct relative paths identical to official site and localhost
+        if clean_path in ['/', '/game']:
+            self.send_response(302)
+            self.send_header('Location', '/game/')
+            self.end_headers()
+            return None
+
+        if clean_path == '/game/':
             local_path = os.path.join(GAME_DIR, 'index.html')
         elif clean_path.startswith('/game/'):
             rel_sub = clean_path[len('/game/'):]
