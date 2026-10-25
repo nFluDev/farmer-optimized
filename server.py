@@ -1058,19 +1058,13 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                                 )
                                 serialized_pc = serialize_player_character_row(identity)
 
-                                # Always hydrate player & character tables for subscription 1/2 or player queries
+                                # Always send clean 14-byte SubscribeApplied (empty tables array)
+                                # SpacetimeDB v2 BSATN: [0x00 (uncompressed), 0x01 (SubscribeApplied), req_id (4B), qid (4B), 4 zero bytes (0 tables)]
                                 qid_num = int.from_bytes(qid, "little")
-                                if not queries or any("player" in q.lower() for q in queries) or qid_num in [1, 2]:
-                                    tables_data = [
-                                        ("player", [serialized_player]),
-                                        ("player_character", [serialized_pc])
-                                    ]
-                                else:
-                                    tables_data = []
-
-                                sub_applied = build_subscribe_applied(req_id, qid, tables_data)
+                                req_id_num = int.from_bytes(req_id, "little")
+                                sub_applied = bytes([0x00, 0x01]) + req_id + qid + bytes([0x00, 0x00, 0x00, 0x00])
                                 send_ws_frame(client_sock, 2, sub_applied)
-                                self.log_message(f"✅ [WEBSOCKET] SubscribeApplied iletildi (qid: {qid_num}, tables: {[t[0] for t in tables_data]}, nick: {nick})")
+                                self.log_message(f"✅ [WEBSOCKET] SubscribeApplied iletildi (qid: {qid_num}, req_id: {req_id_num}, user: {active_user})")
 
                             elif msg_tag == 1: # Unsubscribe
                                 req_id = payload[1:5] if len(payload) >= 5 else b"\x01\x00\x00\x00"
@@ -1078,6 +1072,14 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                                 unsub_applied = bytes([0x00, 0x02]) + req_id + qid
                                 send_ws_frame(client_sock, 2, unsub_applied)
                                 self.log_message(f"✅ [WEBSOCKET] UnsubscribeApplied iletildi (qid: {int.from_bytes(qid, 'little')})")
+
+                            elif msg_tag == 2: # OneOffQuery
+                                req_id = payload[1:5] if len(payload) >= 5 else b"\x01\x00\x00\x00"
+                                # ServerMessage::OneOffQueryResult (tag 0x05)
+                                # [0x00 (envelope), 0x05 (tag), req_id (4B), 0x00 (Result::Ok), 0x00, 0x00, 0x00, 0x00 (QueryRows: 0 tables)]
+                                oneoff_result = bytes([0x00, 0x05]) + req_id + bytes([0x00, 0x00, 0x00, 0x00, 0x00])
+                                send_ws_frame(client_sock, 2, oneoff_result)
+                                self.log_message(f"✅ [ONE-OFF QUERY] OneOffQueryResult iletildi (req_id: {int.from_bytes(req_id, 'little')})")
 
                             elif msg_tag == 3: # CallReducer
                                 req_id = payload[1:5] if len(payload) >= 5 else b"\x01\x00\x00\x00"
@@ -1104,9 +1106,10 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                                             user_save["player"][0]["rows"][0][2] = chosen_nick
                                     save_user_farm(active_user, user_save)
 
-                                # Reply with ReducerResult::OkEmpty (variant 1 of ReducerOutcome)
-                                # [0x00 (envelope: uncompressed), 0x06 (tag: ReducerResult), req_id, 0x01 (tag: OkEmpty)]
-                                reducer_result = bytes([0x00, 0x06]) + req_id + bytes([0x01])
+                                # Reply with exact SpacetimeDB v2 ServerMessage::ReducerResult (tag 0x06):
+                                # [0x00 (envelope: uncompressed), 0x06 (tag: ReducerResult), req_id (4B), timestamp (8B i64 nanos), 0x01 (tag: OkEmpty)]
+                                now_nanos = int(time.time() * 1_000_000_000)
+                                reducer_result = bytes([0x00, 0x06]) + req_id + struct.pack("<q", now_nanos) + bytes([0x01])
                                 send_ws_frame(client_sock, 2, reducer_result)
                                 self.log_message(f"✅ [REDUCER RESULT] ReducerResult (OkEmpty) iletildi (req_id: {int.from_bytes(req_id, 'little')})")
 

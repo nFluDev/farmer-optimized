@@ -1547,7 +1547,8 @@
     let lastClickY = -9999;
     let lastClickTime = 0;
 
-    let clusterRadiusSetting = parseInt(localStorage.getItem('farmer_cluster_radius') || '1', 10);
+    window.clusterRadiusSetting = parseInt(localStorage.getItem('farmer_cluster_radius') || '1', 10);
+    var clusterRadiusSetting = window.clusterRadiusSetting;
     let isClusterRunning = false;
 
     const dragStatusBadge = document.getElementById('dragStatusBadge');
