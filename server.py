@@ -59,6 +59,10 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
         self.proxy_request('POST')
 
     def do_GET(self):
+        # Normalize /root/Addressables/ to /Addressables/
+        if self.path.startswith('/root/Addressables/'):
+            self.path = self.path.replace('/root/Addressables/', '/Addressables/')
+
         if self.path.startswith('/telemetry/whoami'):
             self.send_response(200)
             self.send_header('Content-Type', 'text/plain')
@@ -146,12 +150,16 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
 
     def fetch_remote_file(self, clean_rel, local_path):
         """Auto-download missing asset bundles or files from farmerreborn.de."""
-        if clean_rel.startswith('game/'):
-            remote_url = f"{REMOTE_HOST}/{clean_rel}"
-        else:
-            remote_url = f"{REMOTE_HOST}/game/{clean_rel}"
+        rel = clean_rel
+        if rel.startswith('root/Addressables/'):
+            rel = rel.replace('root/Addressables/', 'Addressables/')
 
-        self.log_message(f"📦 Uzak sunucudan indiriliyor: {clean_rel}")
+        if rel.startswith('game/'):
+            remote_url = f"{REMOTE_HOST}/{rel}"
+        else:
+            remote_url = f"{REMOTE_HOST}/game/{rel}"
+
+        self.log_message(f"📦 Uzak sunucudan indiriliyor: {rel}")
         try:
             req = urllib.request.Request(
                 remote_url,
@@ -160,23 +168,28 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             with urllib.request.urlopen(req, timeout=30) as resp:
                 if resp.status == 200:
                     data = resp.read()
+                    if b'<!doctype html' in data[:50].lower() or b'<html' in data[:50].lower():
+                        self.log_message(f"⚠️ Uzak sunucu HTML döndürdü, kaydedilmedi: {rel}")
+                        return False
                     os.makedirs(os.path.dirname(local_path), exist_ok=True)
                     with open(local_path, 'wb') as f:
                         f.write(data)
-                    self.log_message(f"✓ İndirildi ve kaydedildi ({len(data)} bayt): {clean_rel}")
+                    self.log_message(f"✓ İndirildi ve kaydedildi ({len(data)} bayt): {rel}")
                     return True
         except Exception as e:
             # Fallback attempt without /game/ prefix
             try:
-                fallback_url = f"{REMOTE_HOST}/{clean_rel.lstrip('/')}"
+                fallback_url = f"{REMOTE_HOST}/{rel.lstrip('/')}"
                 req = urllib.request.Request(fallback_url, headers={'User-Agent': 'Mozilla/5.0'})
                 with urllib.request.urlopen(req, timeout=30) as resp:
                     if resp.status == 200:
                         data = resp.read()
+                        if b'<!doctype html' in data[:50].lower() or b'<html' in data[:50].lower():
+                            return False
                         os.makedirs(os.path.dirname(local_path), exist_ok=True)
                         with open(local_path, 'wb') as f:
                             f.write(data)
-                        self.log_message(f"✓ İndirildi ve kaydedildi ({len(data)} bayt): {clean_rel}")
+                        self.log_message(f"✓ İndirildi ve kaydedildi ({len(data)} bayt): {rel}")
                         return True
             except Exception:
                 pass
