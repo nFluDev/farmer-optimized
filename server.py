@@ -265,6 +265,9 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
     def fetch_remote_file(self, clean_rel, local_path):
         """Auto-download missing asset bundles or files from farmerreborn.de."""
         rel = clean_rel
+        if rel.startswith('.') or '/.' in rel or '..' in rel:
+            return False
+
         if rel.startswith('root/Addressables/'):
             rel = rel.replace('root/Addressables/', 'Addressables/')
 
