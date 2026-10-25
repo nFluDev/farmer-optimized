@@ -849,7 +849,13 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
             token_bytes = token.encode("utf-8")
             token_len_bytes = len(token_bytes).to_bytes(4, "little")
 
-            initial_payload = bytes([0x00]) + id_bytes + cid_bytes + token_len_bytes + token_bytes
+            # SpacetimeDB v2 WebSocket wire format:
+            # [0x00 (envelope: uncompressed), 0x00 (ServerMessage tag: InitialConnection)]
+            # + identity (32 bytes raw LE)
+            # + connection_id (16 bytes u128 LE)
+            # + token_len (4 bytes uint32 LE)
+            # + token_bytes (UTF-8)
+            initial_payload = bytes([0x00, 0x00]) + id_bytes + cid_bytes + token_len_bytes + token_bytes
             send_ws_frame(self.connection, 2, initial_payload)
             send_ws_frame(self.connection, 9, b"")
             self.log_message(f"📦 [WEBSOCKET] SpacetimeDB v2 InitialConnection paketi iletildi ({len(initial_payload)} bayt, {active_user}, cid: {conn_id_param or 'default'})")
@@ -889,13 +895,16 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                     self.log_message(f"📥 [WEBSOCKET RECV] Opcode: {opcode}, Len: {len(payload) if payload else 0}, Hex: {payload.hex() if payload else ''}")
                     # When client sends ClientMessage::Subscribe, reply with SubscribeApplied so client proceeds to farm
                     if payload and len(payload) >= 5 and opcode == 2:
-                        # Variant 0 (Subscribe): [0x00, qid (4 bytes), ...]
-                        qid = payload[1:5] if payload[0] == 0 else (payload[2:6] if len(payload) >= 6 else payload[:4])
                         try:
-                            # ServerMessage::SubscribeApplied variant 1: [0x01, qid (4 bytes)]
-                            sub_applied = bytes([0x01]) + qid
+                            # ClientMessage::Subscribe: tag 0x00
+                            # Fields: request_id (4 bytes LE), query_set_id (4 bytes LE), query_strings
+                            req_id = payload[1:5] if len(payload) >= 5 else b"\x01\x00\x00\x00"
+                            qid = payload[5:9] if len(payload) >= 9 else req_id
+                            # ServerMessage::SubscribeApplied variant 1:
+                            # [0x00 (envelope: uncompressed), 0x01 (tag: SubscribeApplied), req_id, qid, empty rows array (4 bytes 0x00)]
+                            sub_applied = bytes([0x00, 0x01]) + req_id + qid + bytes([0x00, 0x00, 0x00, 0x00])
                             send_ws_frame(client_sock, 2, sub_applied)
-                            self.log_message(f"✅ [WEBSOCKET] SubscribeApplied gönderildi (qid: {int.from_bytes(qid, 'little')})")
+                            self.log_message(f"✅ [WEBSOCKET] SubscribeApplied iletildi (req_id: {int.from_bytes(req_id, 'little')}, qid: {int.from_bytes(qid, 'little')})")
                         except Exception as ex:
                             self.log_message(f"⚠️ [WEBSOCKET] SubscribeApplied hatası: {ex}")
 

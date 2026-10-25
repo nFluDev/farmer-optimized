@@ -109,6 +109,22 @@
               console.log('🌾 WebSocket Bağlandı:', targetUrl);
               if (window.__showGameToast) window.__showGameToast('📡 Oyun sunucusuna bağlanıldı');
             });
+            this.addEventListener('message', (event) => {
+              if (event.data instanceof ArrayBuffer) {
+                const u8 = new Uint8Array(event.data);
+                const hex = Array.from(u8.slice(0, 32)).map(b => b.toString(16).padStart(2, '0')).join(' ');
+                console.log(`🌾 [WS RECV BINARY] ${u8.length} bayt: [${hex}${u8.length > 32 ? '...' : ''}]`);
+              }
+            });
+            const origSend = this.send.bind(this);
+            this.send = (data) => {
+              if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+                const u8 = new Uint8Array(data.buffer || data);
+                const hex = Array.from(u8.slice(0, 32)).map(b => b.toString(16).padStart(2, '0')).join(' ');
+                console.log(`🌾 [WS SEND BINARY] ${u8.length} bayt: [${hex}${u8.length > 32 ? '...' : ''}]`);
+              }
+              return origSend(data);
+            };
             this.addEventListener('error', (e) => {
               console.error('🌾 WebSocket Hatası:', e);
               if (window.__showGameToast) window.__showGameToast('⚠️ WebSocket bağlantı hatası');
