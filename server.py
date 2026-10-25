@@ -20,6 +20,8 @@ import ssl
 import select
 import json
 import time
+import base64
+import hashlib
 
 PORT = int(os.environ.get('PORT', 5555))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -319,10 +321,65 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
 
         super().do_GET()
 
+    def handle_local_offline_websocket(self):
+        """Handle WebSocket 100% locally from offline_data snapshots without remote connections."""
+        try:
+            key = self.headers.get("Sec-WebSocket-Key", "")
+            magic = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+            accept = base64.b64encode(hashlib.sha1((key + magic).encode()).digest()).decode()
+            proto = self.headers.get("Sec-WebSocket-Protocol", "v1.bsatn.spacetimedb")
+
+            handshake = (
+                "HTTP/1.1 101 Switching Protocols\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Accept: {accept}\r\n"
+                f"Sec-WebSocket-Protocol: {proto}\r\n"
+                "\r\n"
+            )
+            self.connection.sendall(handshake.encode("utf-8"))
+            self.log_message("🏕️ [OFFLINE SANDBOX] 101 Switching Protocols handshake accepted locally!")
+
+            snapshot_file = os.path.join(OFFLINE_DIR, "ws_snapshot.bin")
+            if os.path.exists(snapshot_file):
+                with open(snapshot_file, "rb") as f:
+                    snap_data = f.read()
+                self.connection.sendall(snap_data)
+                self.log_message(f"🏕️ [OFFLINE SANDBOX] Sent {len(snap_data)} bytes of local world snapshot to client!")
+
+            # Keep client connection alive
+            client_sock = self.connection
+            while True:
+                r, _, x = select.select([client_sock], [], [client_sock], 45.0)
+                if x:
+                    break
+                if not r:
+                    try:
+                        client_sock.sendall(bytes([0x89, 0x00]))
+                    except Exception:
+                        break
+                    continue
+                data = client_sock.recv(65536)
+                if not data:
+                    break
+                # If client sent Ping (0x89), reply with Pong (0x8A)
+                if len(data) >= 2 and (data[0] & 0x0F) == 9:
+                    try:
+                        client_sock.sendall(bytes([0x8A, 0x00]))
+                    except Exception:
+                        break
+        except Exception as e:
+            self.log_message(f"Offline WebSocket Error: {e}")
+
     def proxy_websocket(self):
-        """Bidirectional WebSocket proxy for SpacetimeDB with Origin spoofing."""
+        """Bidirectional WebSocket proxy for SpacetimeDB with offline replay capability."""
+        if IS_OFFLINE_MODE:
+            self.handle_local_offline_websocket()
+            return
+
         remote_path = self.path
         remote_ssl = None
+        recorded_chunks = []
         try:
             raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             raw_sock.settimeout(15.0)
@@ -389,6 +446,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             data = s.recv(65536)
                             if not data:
                                 return
+                            if s is remote_ssl and len(recorded_chunks) < 40:
+                                recorded_chunks.append(data)
                             other.sendall(data)
                             if not (hasattr(s, 'pending') and s.pending() > 0):
                                 break
@@ -397,6 +456,15 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
         except Exception as e:
             self.log_message(f"WebSocket Proxy Error: {e}")
         finally:
+            if recorded_chunks:
+                try:
+                    snap_path = os.path.join(OFFLINE_DIR, "ws_snapshot.bin")
+                    with open(snap_path, "wb") as f:
+                        for c in recorded_chunks:
+                            f.write(c)
+                    self.log_message(f"💾 Saved {sum(len(c) for c in recorded_chunks)} bytes of live WebSocket snapshot to offline_data!")
+                except Exception as e:
+                    self.log_message(f"Snapshot save error: {e}")
             if remote_ssl:
                 try:
                     remote_ssl.close()

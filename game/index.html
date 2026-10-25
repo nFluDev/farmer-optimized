@@ -886,6 +886,7 @@
         </div>
 
         <div class="hud-group">
+          <button id="quickGoldBtn" class="hud-btn" style="background: linear-gradient(180deg, #f59e0b, #b45309); border-color: #ffd700; color: #fff; font-weight: 800;" title="Canlı Oyuna Altın ve Para Bas">💰 +Altın</button>
           <button id="quickWheelBtn" class="hud-btn" style="background: rgba(218, 165, 32, 0.75); border-color: #ffd700; color: #fff; font-weight: 700;" title="Çarkıfelek 5x Şans Artırımı Oranları">🎡 5x Çark</button>
           <button id="quickBackupBtn" class="hud-btn" style="background: rgba(46, 125, 50, 0.75); border-color: #81c784;" title="Çiftliği Yerel Diske Yedekle / Kaydet">💾 Kaydet</button>
           <button id="quickProfitBtn" class="hud-btn" title="Karlılık & Ekin Rehberi (Ctrl+K)">📊 Ekinler</button>
@@ -1010,6 +1011,10 @@
         <!-- 5. Offline Sandbox & Çarkıfelek 5x Boost -->
         <div class="settings-section">
           <div class="settings-section-title">🏕️ Çevrimdışı Mod & Çarkıfelek Oranları</div>
+          <div class="settings-row">
+            <span>Çevrimdışı / Tek Kişilik Modu:</span>
+            <button class="btn-action" id="btnToggleOfflineMode">🏕️ Canlı Sunucu (Online)</button>
+          </div>
           <div class="settings-row">
             <span>Çiftlik Verilerini Sunucuya / Diske Kaydet:</span>
             <button class="btn-action active" id="btnBackupFarm" style="background:#2e7d32;">💾 Çiftliği Yedekle</button>
@@ -2392,10 +2397,60 @@
     if (quickBackupBtn) quickBackupBtn.addEventListener('click', () => backupFarmData(true));
     if (btnBackupFarm) btnBackupFarm.addEventListener('click', () => backupFarmData(true));
 
+    const quickGoldBtn = document.getElementById('quickGoldBtn');
     const btnAddTestGold = document.getElementById('btnAddTestGold');
-    async function addTestGold(goldAmount = 5000, moneyAmount = 50000) {
+
+    function patchGameMemoryGold(newGold = 50000, newMoney = 100000) {
       try {
-        showToast('⏳ Altın ve para yerel yedeğe ekleniyor...');
+        const mod = (window.unityInstance && window.unityInstance.Module) || window.Module;
+        if (!mod || !mod.HEAPU8 || !mod.HEAP32) {
+          console.log('🌾 [MEMORY] Unity henüz yüklenmedi veya Module erişilemiyor');
+          return false;
+        }
+        const u8 = mod.HEAPU8;
+        const u32 = mod.HEAP32;
+        const targetNick = localStorage.getItem('farmer_last_user') || 'Noxaren';
+        const nickBytes = new TextEncoder().encode(targetNick);
+
+        let matchCount = 0;
+        let modified = false;
+
+        for (let i = 0; i < u8.length - 64; i += 4) {
+          let match = true;
+          for (let j = 0; j < nickBytes.length; j++) {
+            if (u8[i + j] !== nickBytes[j]) { match = false; break; }
+          }
+          if (match) {
+            matchCount++;
+            const wordIdx = Math.floor(i / 4);
+            for (let offset = -16; offset <= 24; offset++) {
+              const idx = wordIdx + offset;
+              if (idx >= 0 && idx < u32.length) {
+                const val = u32[idx];
+                if (val >= 1 && val <= 10) {
+                  u32[idx] = newGold;
+                  modified = true;
+                  console.log(`🌾 [MEMORY] Altın güncellendi (adres: ${idx * 4}, eski: ${val}) -> ${newGold}`);
+                }
+                if (val >= 2500 && val <= 3500) {
+                  u32[idx] = newMoney;
+                  modified = true;
+                  console.log(`🌾 [MEMORY] Para güncellendi (adres: ${idx * 4}, eski: ${val}) -> ${newMoney}`);
+                }
+              }
+            }
+          }
+        }
+        return modified;
+      } catch(err) {
+        console.warn('Memory patch error:', err);
+        return false;
+      }
+    }
+
+    async function addTestGold(goldAmount = 50000, moneyAmount = 100000) {
+      try {
+        showToast('⏳ Altın ve para ekleniyor...');
         const user = localStorage.getItem('farmer_last_user') || 'Noxaren';
         const res = await fetch('/api/offline/add_gold', {
           method: 'POST',
@@ -2406,7 +2461,9 @@
         let data;
         try { data = JSON.parse(text); } catch(err) { throw new Error(`Yanıt: ${text.slice(0, 80)}`); }
         if (data.status === 'ok') {
-          showToast(`💰 +${goldAmount.toLocaleString()} Altın & +${moneyAmount.toLocaleString()} Para eklendi! (Toplam: ${data.total_gold.toLocaleString()} Altın)`);
+          const patched = patchGameMemoryGold(data.total_gold, data.total_money);
+          const patchMsg = patched ? ' (Canlı Belleğe İşlendi!)' : ' (Diske Kaydedildi)';
+          showToast(`💰 +${goldAmount.toLocaleString()} Altın & +${moneyAmount.toLocaleString()} Para eklendi!${patchMsg}`);
           if (offlineStatusText) {
             offlineStatusText.textContent = `✅ Güncellendi (${data.total_gold} Altın, ${data.total_money} Para)`;
           }
@@ -2417,7 +2474,26 @@
         showToast(`❌ Altın ekleme hatası: ${e.message}`);
       }
     }
-    if (btnAddTestGold) btnAddTestGold.addEventListener('click', () => addTestGold(5000, 50000));
+    if (btnAddTestGold) btnAddTestGold.addEventListener('click', () => addTestGold(50000, 100000));
+    if (quickGoldBtn) quickGoldBtn.addEventListener('click', () => addTestGold(50000, 100000));
+
+    const btnToggleOfflineMode = document.getElementById('btnToggleOfflineMode');
+    if (btnToggleOfflineMode) {
+      btnToggleOfflineMode.addEventListener('click', async () => {
+        try {
+          const res = await fetch('/api/offline/toggle', { method: 'POST' });
+          const data = await res.json();
+          if (data.offline_mode) {
+            showToast('🏕️ Tek Kişilik Çevrimdışı (Offline) Moduna Geçildi! Yenileniyor...');
+          } else {
+            showToast('🌐 Canlı Resmi Sunucu Moduna Geçildi! Yenileniyor...');
+          }
+          setTimeout(() => location.reload(), 800);
+        } catch(e) {
+          showToast(`❌ Mod değiştirme hatası: ${e.message}`);
+        }
+      });
+    }
 
     // Auto-save every 30 seconds in background (Kullanıcı tercihi: 30s)
     setInterval(() => backupFarmData(false), 30000);
@@ -2427,6 +2503,17 @@
       try {
         const res = await fetch('/api/offline/status');
         const data = await res.json();
+        if (btnToggleOfflineMode) {
+          if (data.offline_mode) {
+            btnToggleOfflineMode.textContent = '🏕️ Tek Kişilik (Offline Aktif)';
+            btnToggleOfflineMode.style.background = '#2e7d32';
+            btnToggleOfflineMode.style.color = '#fff';
+          } else {
+            btnToggleOfflineMode.textContent = '🌐 Canlı Sunucu (Online)';
+            btnToggleOfflineMode.style.background = '#e67e22';
+            btnToggleOfflineMode.style.color = '#fff';
+          }
+        }
         if (data.has_savegame && data.save_info && offlineStatusText) {
           offlineStatusText.textContent = `✅ Yerel Kayıt Mevcut (${data.save_info.tiles_count} Tarla, ${data.save_info.nickname})`;
           offlineStatusText.style.color = '#2e7d32';
