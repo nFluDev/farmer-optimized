@@ -1,7 +1,7 @@
 {
   "nickname": "Noxaren",
   "identity": "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9",
-  "saved_at": "2026-10-25 20:55:12",
+  "saved_at": "2026-10-25 21:11:22",
   "player": [
     {
       "schema": {
@@ -208,8 +208,8 @@
           ],
           28751,
           "Noxaren",
-          3000,
-          5,
+          53000,
+          5005,
           0,
           2,
           false,
@@ -231,7 +231,7 @@
           true
         ]
       ],
-      "total_duration_micros": 213,
+      "total_duration_micros": 222,
       "stats": {
         "rows_inserted": 0,
         "rows_deleted": 0,
@@ -423,7 +423,7 @@
           0
         ]
       ],
-      "total_duration_micros": 380,
+      "total_duration_micros": 366,
       "stats": {
         "rows_inserted": 0,
         "rows_deleted": 0,
@@ -2573,7 +2573,7 @@
           1
         ]
       ],
-      "total_duration_micros": 326,
+      "total_duration_micros": 431,
       "stats": {
         "rows_inserted": 0,
         "rows_deleted": 0,
@@ -2714,7 +2714,7 @@
         ]
       },
       "rows": [],
-      "total_duration_micros": 320,
+      "total_duration_micros": 159,
       "stats": {
         "rows_inserted": 0,
         "rows_deleted": 0,
@@ -2879,7 +2879,7 @@
           0
         ]
       ],
-      "total_duration_micros": 189,
+      "total_duration_micros": 230,
       "stats": {
         "rows_inserted": 0,
         "rows_deleted": 0,

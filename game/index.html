@@ -106,7 +106,9 @@
               url = u.pathname + u.search;
             } catch(e) {}
           }
-          if (url.startsWith('/api/') || url.startsWith('/spacetimedb/')) {
+          if (url.startsWith('/api/offline/')) {
+            // Keep local offline API routes untouched!
+          } else if (url.startsWith('/api/') || url.startsWith('/spacetimedb/')) {
             url = '/game' + url;
           } else if (url.startsWith('/auth/')) {
             url = '/game/api' + url;
@@ -173,7 +175,9 @@
               resource = u.pathname + u.search;
             } catch(e) {}
           }
-          if (resource.startsWith('/api/') || resource.startsWith('/spacetimedb/')) {
+          if (resource.startsWith('/api/offline/')) {
+            // Keep local offline API routes untouched!
+          } else if (resource.startsWith('/api/') || resource.startsWith('/spacetimedb/')) {
             resource = '/game' + resource;
           } else if (resource.startsWith('/auth/')) {
             resource = '/game/api' + resource;
@@ -1013,6 +1017,10 @@
           <div class="settings-row">
             <span>Çarkıfelek 5x Şans Artırımı:</span>
             <button class="btn-action" id="btnWheelRates" style="background:linear-gradient(180deg, #ffd700, #ff9900); color:#3d2200; font-weight:bold;">🎡 5x Oranları İncele</button>
+          </div>
+          <div class="settings-row">
+            <span>Test İçin Altın & Para Ekle:</span>
+            <button class="btn-action" id="btnAddTestGold" style="background:linear-gradient(180deg, #f59e0b, #d97706); color:#fff; font-weight:bold;">💰 +5.000 Altın & +50.000 Para</button>
           </div>
           <div class="settings-row">
             <span>Yerel Sunucu / VDS Kayıt Durumu:</span>
@@ -2358,7 +2366,13 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ nickname: user })
         });
-        const data = await res.json();
+        const text = await res.text();
+        let data;
+        try {
+          data = JSON.parse(text);
+        } catch(err) {
+          throw new Error(`Sunucu geçersiz yanıt verdi (HTTP ${res.status}): ${text.slice(0, 80)}`);
+        }
         if (data.status === 'ok') {
           if (offlineStatusText) {
             offlineStatusText.textContent = `✅ Kaydedildi (${data.tiles_count || 64} Tarla, ${data.saved_at.split(' ')[1]})`;
@@ -2378,8 +2392,35 @@
     if (quickBackupBtn) quickBackupBtn.addEventListener('click', () => backupFarmData(true));
     if (btnBackupFarm) btnBackupFarm.addEventListener('click', () => backupFarmData(true));
 
-    // Auto-save every 5 minutes in background
-    setInterval(() => backupFarmData(false), 300000);
+    const btnAddTestGold = document.getElementById('btnAddTestGold');
+    async function addTestGold(goldAmount = 5000, moneyAmount = 50000) {
+      try {
+        showToast('⏳ Altın ve para yerel yedeğe ekleniyor...');
+        const user = localStorage.getItem('farmer_last_user') || 'Noxaren';
+        const res = await fetch('/api/offline/add_gold', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ nickname: user, gold: goldAmount, money: moneyAmount })
+        });
+        const text = await res.text();
+        let data;
+        try { data = JSON.parse(text); } catch(err) { throw new Error(`Yanıt: ${text.slice(0, 80)}`); }
+        if (data.status === 'ok') {
+          showToast(`💰 +${goldAmount.toLocaleString()} Altın & +${moneyAmount.toLocaleString()} Para eklendi! (Toplam: ${data.total_gold.toLocaleString()} Altın)`);
+          if (offlineStatusText) {
+            offlineStatusText.textContent = `✅ Güncellendi (${data.total_gold} Altın, ${data.total_money} Para)`;
+          }
+        } else {
+          showToast(`❌ Hata: ${data.message}`);
+        }
+      } catch(e) {
+        showToast(`❌ Altın ekleme hatası: ${e.message}`);
+      }
+    }
+    if (btnAddTestGold) btnAddTestGold.addEventListener('click', () => addTestGold(5000, 50000));
+
+    // Auto-save every 30 seconds in background (Kullanıcı tercihi: 30s)
+    setInterval(() => backupFarmData(false), 30000);
 
     // Initial status check
     async function checkOfflineStatus() {

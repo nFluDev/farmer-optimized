@@ -147,8 +147,12 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
-        # Offline API Endpoints
-        if self.path.startswith('/api/offline/backup'):
+        # Offline API Endpoints (handles both /api/offline/ and /game/api/offline/)
+        req_path = self.path
+        if req_path.startswith('/game/api/offline/'):
+            req_path = req_path.replace('/game/api/offline/', '/api/offline/')
+
+        if req_path.startswith('/api/offline/backup'):
             content_length = int(self.headers.get('Content-Length', 0))
             body = self.rfile.read(content_length) if content_length > 0 else b'{}'
             try:
@@ -166,7 +170,62 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(resp_bytes)
             return
 
-        if self.path.startswith('/api/offline/toggle'):
+        if req_path.startswith('/api/offline/add_gold'):
+            content_length = int(self.headers.get('Content-Length', 0))
+            body = self.rfile.read(content_length) if content_length > 0 else b'{}'
+            try:
+                payload = json.loads(body.decode('utf-8'))
+            except Exception:
+                payload = {}
+            gold_to_add = int(payload.get('gold', 5000))
+            money_to_add = int(payload.get('money', 50000))
+            nick = payload.get('nickname', 'Noxaren')
+
+            save_path = os.path.join(OFFLINE_DIR, "savegame.json")
+            if not os.path.exists(save_path):
+                perform_offline_backup(nick)
+
+            total_gold = 0
+            total_money = 0
+            if os.path.exists(save_path):
+                try:
+                    with open(save_path, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    if "player" in data and len(data["player"]) > 0:
+                        rows = data["player"][0].get('rows', [])
+                        if len(rows) > 0:
+                            row = rows[0]
+                            row[3] = int(row[3]) + money_to_add
+                            row[4] = int(row[4]) + gold_to_add
+                            total_money = row[3]
+                            total_gold = row[4]
+                    data["saved_at"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+                    with open(save_path, "w", encoding="utf-8") as f:
+                        json.dump(data, f, indent=2)
+                    nick_file = os.path.join(OFFLINE_DIR, f"savegame_{nick}.json")
+                    with open(nick_file, "w", encoding="utf-8") as f:
+                        json.dump(data, f, indent=2)
+                    res = {
+                        "status": "ok",
+                        "message": f"{gold_to_add} Altın ve {money_to_add} Para yerel diske eklendi!",
+                        "total_gold": total_gold,
+                        "total_money": total_money,
+                        "saved_at": data["saved_at"]
+                    }
+                except Exception as e:
+                    res = {"status": "error", "message": str(e)}
+            else:
+                res = {"status": "error", "message": "Kayıt dosyası bulunamadı"}
+
+            resp_bytes = json.dumps(res, ensure_ascii=False).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Content-Length', str(len(resp_bytes)))
+            self.end_headers()
+            self.wfile.write(resp_bytes)
+            return
+
+        if req_path.startswith('/api/offline/toggle'):
             global IS_OFFLINE_MODE
             IS_OFFLINE_MODE = not IS_OFFLINE_MODE
             res = {"status": "ok", "offline_mode": IS_OFFLINE_MODE}
@@ -194,8 +253,13 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
         if '/root/Addressables/' in self.path:
             self.path = self.path.replace('/root/Addressables/', '/Addressables/')
 
+        # Normalize /game/api/offline/ to /api/offline/
+        req_path = self.path
+        if req_path.startswith('/game/api/offline/'):
+            req_path = req_path.replace('/game/api/offline/', '/api/offline/')
+
         # Offline Status Check
-        if self.path.startswith('/api/offline/status'):
+        if req_path.startswith('/api/offline/status'):
             save_path = os.path.join(OFFLINE_DIR, "savegame.json")
             has_save = os.path.exists(save_path)
             save_info = None
