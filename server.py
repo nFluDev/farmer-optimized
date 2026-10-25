@@ -15,6 +15,9 @@ import urllib.request
 import urllib.error
 import webbrowser
 import re
+import socket
+import ssl
+import select
 
 PORT = int(os.environ.get('PORT', 5555))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -63,6 +66,11 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
         if '/root/Addressables/' in self.path:
             self.path = self.path.replace('/root/Addressables/', '/Addressables/')
 
+        # WebSocket Upgrade Handling (SpacetimeDB proxy with same-origin)
+        if self.headers.get('Upgrade', '').lower() == 'websocket':
+            self.proxy_websocket()
+            return
+
         if self.path.startswith('/telemetry/whoami'):
             self.send_response(200)
             self.send_header('Content-Type', 'text/plain')
@@ -80,6 +88,90 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         super().do_GET()
+
+    def proxy_websocket(self):
+        """Bidirectional WebSocket proxy for SpacetimeDB with Origin spoofing."""
+        remote_path = self.path
+        remote_ssl = None
+        try:
+            raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            raw_sock.settimeout(15.0)
+            context = ssl.create_default_context()
+            remote_ssl = context.wrap_socket(raw_sock, server_hostname='farmerreborn.de')
+            remote_ssl.connect(('farmerreborn.de', 443))
+            remote_ssl.settimeout(None)
+
+            # Build upgrade request to remote server
+            lines = [f"{self.command} {remote_path} HTTP/1.1"]
+            lines.append("Host: farmerreborn.de")
+            lines.append("Origin: https://farmerreborn.de")
+            lines.append("Referer: https://farmerreborn.de/game/")
+
+            skip_headers = {'host', 'origin', 'referer', 'content-length'}
+            for k, v in self.headers.items():
+                if k.lower() not in skip_headers:
+                    lines.append(f"{k}: {v}")
+            lines.append("\r\n")
+
+            req_data = "\r\n".join(lines).encode('utf-8')
+            remote_ssl.sendall(req_data)
+
+            # Read response header from remote
+            resp_header = b""
+            while b"\r\n\r\n" not in resp_header:
+                chunk = remote_ssl.recv(4096)
+                if not chunk:
+                    break
+                resp_header += chunk
+
+            header_part, _, remaining = resp_header.partition(b"\r\n\r\n")
+            header_str = header_part.decode('utf-8', errors='ignore')
+            first_line = header_str.split('\r\n')[0] if header_str else "No Response"
+            self.log_message(f"📡 WebSocket Handshake ({remote_path[:60]}...): {first_line}")
+
+            if "101" not in first_line:
+                self.log_message(f"⚠️ Remote WebSocket Handshake Failed:\n{header_str}\nBody: {remaining[:200].decode('utf-8', errors='ignore')}")
+                try:
+                    self.connection.sendall(resp_header)
+                except Exception:
+                    pass
+                return
+
+            # Handshake successful (101 Switching Protocols), forward to client
+            self.connection.sendall(header_part + b"\r\n\r\n")
+            if remaining:
+                self.connection.sendall(remaining)
+
+            # Bidirectional pipe
+            client_sock = self.connection
+            sockets = [client_sock, remote_ssl]
+
+            while True:
+                r, _, x = select.select(sockets, [], sockets, 60.0)
+                if x:
+                    break
+                if not r:
+                    continue
+                for s in r:
+                    other = remote_ssl if s is client_sock else client_sock
+                    try:
+                        while True:
+                            data = s.recv(65536)
+                            if not data:
+                                return
+                            other.sendall(data)
+                            if not (hasattr(s, 'pending') and s.pending() > 0):
+                                break
+                    except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+                        return
+        except Exception as e:
+            self.log_message(f"WebSocket Proxy Error: {e}")
+        finally:
+            if remote_ssl:
+                try:
+                    remote_ssl.close()
+                except Exception:
+                    pass
 
     def proxy_request(self, method):
         # Normalize backend endpoints to /game/ prefix

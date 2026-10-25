@@ -60,6 +60,26 @@
         window.webkitAudioContext = window.AudioContext;
       }
 
+      // 2.1 WebSocket Hook for Same-Origin SpacetimeDB Proxy (Zero Cross-Origin Block)
+      const OrigWebSocket = window.WebSocket;
+      if (OrigWebSocket) {
+        window.WebSocket = class extends OrigWebSocket {
+          constructor(url, protocols) {
+            let targetUrl = url;
+            if (typeof targetUrl === 'string' && targetUrl.includes('farmerreborn.de')) {
+              const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+              targetUrl = targetUrl.replace(/^wss?:\/\/farmerreborn\.de/, wsProto + '//' + location.host);
+              console.log('🌾 Proxied WebSocket connection to same-origin:', targetUrl);
+            }
+            if (protocols !== undefined) {
+              super(targetUrl, protocols);
+            } else {
+              super(targetUrl);
+            }
+          }
+        };
+      }
+
       // 3. Network Interceptor for local proxy & zero CORS + Login & Auth capture
       window.__gameAuthToken = null;
 
