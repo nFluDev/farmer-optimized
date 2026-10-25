@@ -879,8 +879,14 @@
       <!-- Minimalist In-Game Floating HUD (Overlay on game) -->
       <div id="game-hud">
         <div class="hud-group">
-          <span id="ping-badge" class="hud-badge" title="Gecikme">⚡ --ms</span>
+          <span id="ping-badge" class="hud-badge" title="Gecikme & AFK Koruyucu Aktif">⚡ --ms</span>
           <span id="fps-counter" class="hud-badge" title="Kare Hızı">-- FPS</span>
+          <span id="dragStatusBadge" class="hud-badge interactive active-mode" title="Sürükle-İşle Modu: Sol tık basılı tutup sürükleyerek tarlaları işle (Kısayol: Ctrl+H)">
+            ⚡ Sürükle: AÇIK
+          </span>
+          <span id="clusterBadge" class="hud-badge interactive active-mode" title="Toplu İşlem: Ctrl + Sol Tık ile temas halindeki tüm tarlaları tek tıkla sırayla işle!">
+            🌱 Toplu: Ctrl+Tık
+          </span>
           <button id="stopQueueHudBtn" class="hud-btn" style="background: rgba(185, 42, 42, 0.85); border-color: rgba(255, 95, 95, 0.7); font-weight: 800;" title="Karakteri Durdur / Kuyruğu İptal Et (Kısayol: ESC veya Shift+Sol Tık)">
             🛑 Durdur
           </button>
@@ -1455,15 +1461,45 @@
     });
 
     // ========================================================
-    // 4. STANDART FARE ETKİLEŞİMİ (HİLELER DEVRE DIŞI)
+    // 4. SÜRÜKLE-İŞLE & TOPLU TARLA İŞLEME (QoL SİSTEMİ)
     // ========================================================
-    let gridDragActive = false;
+    let gridDragActive = true;
     let isLeftMouseDown = false;
     let isPanningCamera = false;
     let isSpaceDown = false;
     let lastClickX = -9999;
     let lastClickY = -9999;
     let lastClickTime = 0;
+
+    let clusterRadiusSetting = parseInt(localStorage.getItem('farmer_cluster_radius') || '1', 10);
+    let isClusterRunning = false;
+
+    const dragStatusBadge = document.getElementById('dragStatusBadge');
+    const settingDragToggle = document.getElementById('settingDragToggle');
+    const clusterBadge = document.getElementById('clusterBadge');
+
+    function toggleDragAssist() {
+      gridDragActive = !gridDragActive;
+      if (dragStatusBadge) {
+        dragStatusBadge.classList.toggle('active-mode', gridDragActive);
+        dragStatusBadge.textContent = gridDragActive ? '⚡ Sürükle: AÇIK' : '⚡ Sürükle: KAPALI';
+      }
+      if (settingDragToggle) {
+        settingDragToggle.classList.toggle('active', gridDragActive);
+        settingDragToggle.textContent = gridDragActive ? 'AÇIK' : 'KAPALI';
+      }
+      showToast(gridDragActive 
+        ? 'Sürükle-İşle Aktif! (Sol tık basılı tutup sürükleyerek tarlaları işle)'
+        : 'Standart Tıklama Moduna Dönüldü');
+    }
+    if (dragStatusBadge) dragStatusBadge.addEventListener('click', toggleDragAssist);
+    if (settingDragToggle) settingDragToggle.addEventListener('click', toggleDragAssist);
+
+    if (clusterBadge) {
+      clusterBadge.addEventListener('click', () => {
+        showToast('🌱 Toplu İşlem: Herhangi bir tarlaya Ctrl + Sol Tık yapın, temas halindeki tüm tarlalar otomatik sırayla işlensin!');
+      });
+    }
 
     let lastPanX = 0, lastPanY = 0;
 
@@ -1582,14 +1618,32 @@
     });
 
     canvas.addEventListener('mousedown', (e) => {
-      // Shift + Sol Tık: Kuyruğu güvenle durdur
+      if (e.__synthetic) return;
+
+      // 1. Shift + Sol Tık: Kuyruğu güvenle durdur!
       if (e.button === 0 && e.shiftKey) {
         e.preventDefault();
         e.stopImmediatePropagation();
         stopActionQueueSafely();
         return;
       }
-      // Normal sol tık, sağ tık ve orta tık doğrudan ve saf olarak Unity motoruna iletilir!
+
+      // 2. Ctrl veya Cmd + Sol Tık: Akıllı Toplu Tarla İşleme!
+      if (e.button === 0 && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        runClusterAction(e.clientX, e.clientY);
+        return;
+      }
+
+      // 3. Standart Sol Tık: Sürükle-İşle için basılı tutmayı takip et
+      if (e.button === 0) {
+        isLeftMouseDown = true;
+        lastClickX = e.clientX;
+        lastClickY = e.clientY;
+        lastClickTime = performance.now();
+      }
+      // Not: Normal sol tık, sağ tık ve orta tık doğrudan Unity'ye geçer!
     }, true);
 
     let isStoppingQueue = false;
@@ -1645,7 +1699,26 @@
       });
     }
 
+    window.addEventListener('mousemove', (e) => {
+      if (e.__synthetic) return;
+
+      if (isLeftMouseDown && gridDragActive) {
+        const dist = Math.hypot(e.clientX - lastClickX, e.clientY - lastClickY);
+        // Sadece fare tarlalar üzerinde basılı tutulup sürüklendiğinde tetiklenir
+        if (dist >= 20) {
+          const now = performance.now();
+          if (now - lastClickTime >= 35) {
+            lastClickX = e.clientX;
+            lastClickY = e.clientY;
+            lastClickTime = now;
+            dispatchDiscreteTileClick(e.clientX, e.clientY);
+          }
+        }
+      }
+    }, true);
+
     window.addEventListener('mouseup', (e) => {
+      if (e.__synthetic) return;
       isLeftMouseDown = false;
     }, true);
 
