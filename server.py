@@ -119,7 +119,7 @@ def get_user_save_path(username):
     return os.path.join(SAVES_DIR, f"{clean_name}.json")
 
 def create_starter_farm(username, identity, player_id):
-    """Create a brand new starter farm for a registered user."""
+    """Create a brand new starter farm for a registered user (Normal vanilla start)."""
     template_file = os.path.join(OFFLINE_DIR, "savegame.json")
     if os.path.exists(template_file):
         try:
@@ -131,12 +131,11 @@ def create_starter_farm(username, identity, player_id):
         template = None
 
     if not template:
-        # Fallback minimal template structure
         template = {
             "nickname": username,
             "identity": identity,
             "saved_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
-            "player": [{"schema": {"elements": []}, "rows": [[identity, player_id, username, 50000, 5000, 0, 2, False, 3, 32, 1, False, True, 0, 0, 0, 7, [int(time.time()*1e6)], [int(time.time()*1e6)], True]]}],
+            "player": [{"schema": {"elements": []}, "rows": [[identity, player_id, username, 2500, 20, 0, 1, False, 1, 20, 1, False, True, 0, 0, 0, 7, [int(time.time()*1e6)], [int(time.time()*1e6)], True]]}],
             "player_character": [{"schema": {"elements": []}, "rows": []}],
             "farm_tile": [{"schema": {"elements": []}, "rows": []}],
             "stall_animal": [{"schema": {"elements": []}, "rows": []}],
@@ -148,18 +147,18 @@ def create_starter_farm(username, identity, player_id):
     save["identity"] = identity
     save["saved_at"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
 
-    # Update player row
+    # Update player row (Normal vanilla start: 2,500 Cash, 20 Gold, Level 1, 0 XP)
     if "player" in save and save["player"] and "rows" in save["player"][0]:
         p_row = save["player"][0]["rows"][0]
         p_row[0] = [identity]
         p_row[1] = player_id
         p_row[2] = username
-        p_row[3] = 50000 # 50,000 Money
-        p_row[4] = 5000  # 5,000 Gold
-        p_row[5] = 0     # xp
-        p_row[6] = 2     # level
-        p_row[8] = 3     # rank
-        p_row[9] = 32    # farm_size
+        p_row[3] = 2500  # 2,500 Para
+        p_row[4] = 20    # 20 Altın
+        p_row[5] = 0     # 0 XP
+        p_row[6] = 1     # 1. Seviye
+        p_row[8] = 1     # 1. Seviye Unvan
+        p_row[9] = 20    # Normal çiftlik alanı (20 tarla)
         p_row[19] = True # tutorial_done
 
     # Update character
@@ -168,11 +167,13 @@ def create_starter_farm(username, identity, player_id):
             row[0] = [identity]
             row[1] = player_id
 
-    # Update tiles
+    # Update tiles (Normal start: first 6 starter plots unlocked)
     if "farm_tile" in save and save["farm_tile"]:
-        for idx, row in enumerate(save["farm_tile"][0].get("rows", [])):
+        starter_tiles = save["farm_tile"][0].get("rows", [])[:6]
+        for idx, row in enumerate(starter_tiles):
             row[0] = player_id * 1000 + idx
             row[1] = [identity]
+        save["farm_tile"][0]["rows"] = starter_tiles
 
     # Update achievements
     if "achievement" in save and save["achievement"]:
@@ -641,13 +642,14 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         # ---------------------------------------------------------
-        # Live Economy API: Add Gold & Money
+        # Live Economy API: Add Gold, Money & XP (Test Endpoints)
         # ---------------------------------------------------------
-        if path in ["/api/offline/gold", "/api/offline/add_gold", "/api/offline/money"]:
+        if path in ["/api/offline/gold", "/api/offline/add_gold", "/api/offline/money", "/api/offline/add_money", "/api/offline/xp", "/api/offline/add_xp"]:
             try:
                 req_data = json.loads(body.decode("utf-8")) if body else {}
-                add_gold = int(req_data.get("gold", req_data.get("amount", 50000 if path.endswith("gold") else 0)))
-                add_money = int(req_data.get("money", req_data.get("amount", 100000 if path.endswith("money") else 0)))
+                add_gold = int(req_data.get("gold", req_data.get("amount", 5000 if path.endswith("gold") else 0)))
+                add_money = int(req_data.get("money", req_data.get("amount", 25000 if "money" in path else 0)))
+                add_xp = int(req_data.get("xp", req_data.get("amount", 1000 if "xp" in path else 0)))
                 active_user = req_data.get("username") or req_data.get("nickname") or self.get_auth_username()
                 
                 farm = load_user_farm(active_user)
@@ -657,14 +659,22 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                         p_row[4] = int(p_row[4]) + add_gold
                     if add_money > 0:
                         p_row[3] = int(p_row[3]) + add_money
+                    if add_xp > 0:
+                        p_row[5] = int(p_row[5]) + add_xp
+                        # Auto-calculate level if XP threshold reached
+                        curr_lvl = int(p_row[6])
+                        while p_row[5] >= (curr_lvl * 500):
+                            curr_lvl += 1
+                        p_row[6] = curr_lvl
+                        p_row[8] = max(1, curr_lvl // 3 + 1)
                     save_user_farm(active_user, farm)
-                    self.log_message(f"💰 [ECONOMY] +{add_gold} Altın, +{add_money} Para! Yeni: {p_row[4]} Altın, {p_row[3]} Para ({active_user})")
+                    self.log_message(f"💰 [ECONOMY] +{add_gold} Altın, +{add_money} Para, +{add_xp} XP! ({active_user})")
                     self.send_json_response({
                         "status": "ok",
                         "total_gold": p_row[4],
                         "total_money": p_row[3],
-                        "gold": p_row[4],
-                        "money": p_row[3],
+                        "total_xp": p_row[5],
+                        "level": p_row[6],
                         "username": active_user
                     })
                     return
@@ -842,12 +852,11 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
             else:
                 cid_bytes = bytes.fromhex("908f7e6d5c4b3a291807f6e5d4c3b2a1")
 
-            # 4. Trailing magic: 2 bytes (89 00)
-            trailing_magic = bytes.fromhex("8900")
-
-            # BSATN InitialConnection tag 0x00, 0x03
-            initial_payload = bytes([0x00, 0x03]) + id_bytes + token_len_bytes + token_bytes + cid_bytes + trailing_magic
+            # BSATN InitialConnection: Tag 0x00, 0x03 (Variant 0, 3 fields: identity, token, connection_id)
+            initial_payload = bytes([0x00, 0x03]) + id_bytes + token_len_bytes + token_bytes + cid_bytes
             send_ws_frame(self.connection, 2, initial_payload)
+            # Immediately send initial RFC 6455 Ping frame (opcode 9)
+            send_ws_frame(self.connection, 9, b"")
             self.log_message(f"📦 [WEBSOCKET] Dinamik InitialConnection paketi iletildi ({active_user}, ident: {clean_id[:12]}..., cid: {conn_id_param})")
 
             client_sock = self.connection
@@ -880,10 +889,19 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                 elif opcode == 9: # Ping Frame
                     send_ws_frame(client_sock, 10, payload)
                 elif opcode == 10: # Pong Frame
-                    pass
+                    self.log_message("🏓 [WEBSOCKET] Pong alındı (İstemci bağlantısı canlı)")
                 elif opcode in [1, 2]: # Text or Binary (Reducer / Subscription message)
-                    self.log_message(f"📥 [WEBSOCKET RECV] Opcode: {opcode}, Len: {len(payload) if payload else 0}, Hex: {payload[:32].hex() if payload else ''}")
-                    pass
+                    self.log_message(f"📥 [WEBSOCKET RECV] Opcode: {opcode}, Len: {len(payload) if payload else 0}, Hex: {payload[:48].hex() if payload else ''}")
+                    # If client sends Subscribe (query_set_id in payload), reply with SubscribeApplied
+                    if payload and len(payload) >= 5 and opcode == 2:
+                        qid = payload[1:5] if payload[0] in [0, 1] else payload[:4]
+                        # ServerMessage::SubscribeApplied (variant 1, 2 fields: query_set_id, empty updates list)
+                        sub_applied = bytes([0x01, 0x02]) + qid + bytes([0x00, 0x00, 0x00, 0x00])
+                        try:
+                            send_ws_frame(client_sock, 2, sub_applied)
+                            self.log_message(f"✅ [WEBSOCKET] SubscribeApplied gönderildi (qid: {int.from_bytes(qid, 'little')})")
+                        except Exception as ex:
+                            self.log_message(f"⚠️ [WEBSOCKET] SubscribeApplied hatası: {ex}")
 
         except Exception as e:
             self.log_message(f"⚠️ [WEBSOCKET ERROR] {e}")

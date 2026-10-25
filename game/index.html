@@ -879,14 +879,8 @@
       <!-- Minimalist In-Game Floating HUD (Overlay on game) -->
       <div id="game-hud">
         <div class="hud-group">
-          <span id="ping-badge" class="hud-badge" title="Gecikme & AFK Koruyucu Aktif">⚡ --ms</span>
+          <span id="ping-badge" class="hud-badge" title="Gecikme">⚡ --ms</span>
           <span id="fps-counter" class="hud-badge" title="Kare Hızı">-- FPS</span>
-          <span id="dragStatusBadge" class="hud-badge interactive active-mode" title="Sürükle-İşle Modu: Sol tık basılı tutup sürükleyerek tarlaları işle (Kısayol: Ctrl+H)">
-            ⚡ Sürükle: AÇIK
-          </span>
-          <span id="clusterBadge" class="hud-badge interactive active-mode" title="Toplu İşlem: Ctrl + Sol Tık ile temas halindeki tüm tarlaları tek tıkla sırayla işle!">
-            🌱 Toplu: Ctrl+Tık
-          </span>
           <button id="stopQueueHudBtn" class="hud-btn" style="background: rgba(185, 42, 42, 0.85); border-color: rgba(255, 95, 95, 0.7); font-weight: 800;" title="Karakteri Durdur / Kuyruğu İptal Et (Kısayol: ESC veya Shift+Sol Tık)">
             🛑 Durdur
           </button>
@@ -897,7 +891,9 @@
 
         <div class="hud-group">
           <button id="quickAccountBtn" class="hud-btn" style="background: rgba(30, 95, 145, 0.85); border-color: #64b5f6; color: #fff; font-weight: 700;" title="Hesap Giriş / Kayıt / Değiştir">👤 <span id="currentAccountBadge">Hesap</span></button>
-          <button id="quickGoldBtn" class="hud-btn" style="background: linear-gradient(180deg, #f59e0b, #b45309); border-color: #ffd700; color: #fff; font-weight: 800;" title="Canlı Oyuna Altın ve Para Bas">💰 +Altın</button>
+          <button id="quickGoldBtn" class="hud-btn" style="background: linear-gradient(180deg, #f59e0b, #b45309); border-color: #ffd700; color: #fff; font-weight: 800;" title="Test: +5.000 Altın">💰 +Altın</button>
+          <button id="quickMoneyBtn" class="hud-btn" style="background: linear-gradient(180deg, #10b981, #047857); border-color: #6ee7b7; color: #fff; font-weight: 800;" title="Test: +25.000 Para">💵 +Para</button>
+          <button id="quickXpBtn" class="hud-btn" style="background: linear-gradient(180deg, #3b82f6, #1d4ed8); border-color: #93c5fd; color: #fff; font-weight: 800;" title="Test: +1.000 XP & Seviye">⭐ +XP</button>
           <button id="quickWheelBtn" class="hud-btn" style="background: rgba(218, 165, 32, 0.75); border-color: #ffd700; color: #fff; font-weight: 700;" title="Çarkıfelek 5x Şans Artırımı Oranları">🎡 5x Çark</button>
           <button id="quickBackupBtn" class="hud-btn" style="background: rgba(46, 125, 50, 0.75); border-color: #81c784;" title="Çiftliği Yerel Diske Yedekle / Kaydet">💾 Kaydet</button>
           <button id="quickProfitBtn" class="hud-btn" title="Karlılık & Ekin Rehberi (Ctrl+K)">📊 Ekinler</button>
@@ -1144,9 +1140,9 @@
       <!-- Tab 2: Yeni Hesap Kaydı (Register) -->
       <div id="tabRegisterContent" style="display:none;">
         <div style="background:rgba(46, 125, 50, 0.2); border:1px solid #3d6a45; border-radius:6px; padding:10px; margin-bottom:12px; font-size:12px; color:#c4f796; line-height:1.4;">
-          ✨ <strong>VDS Özel Sunucu Başlangıç Paketi:</strong><br>
-          • <strong>50.000 Para</strong> &amp; <strong>5.000 Altın</strong> Hediye!<br>
-          • 64 Tarla açık &amp; kullanıma hazır.<br>
+          ✨ <strong>VDS Özel Sunucu Temiz Başlangıç:</strong><br>
+          • <strong>2.500 Para</strong> &amp; <strong>20 Altın</strong>, 1. Seviye Çiftçi.<br>
+          • 6 Başlangıç tarlası hazır.<br>
           • <strong>E-posta veya doğrulama kodu gerekmez!</strong> Sadece kullanıcı adı ve şifre girip doğrudan başlayabilirsiniz.
         </div>
 
@@ -1459,41 +1455,15 @@
     });
 
     // ========================================================
-    // 4. SÜRÜKLE-İŞLE & TOPLU TARLA İŞLEME (CLUSTER HARVEST)
+    // 4. STANDART FARE ETKİLEŞİMİ (HİLELER DEVRE DIŞI)
     // ========================================================
-    let gridDragActive = true;
+    let gridDragActive = false;
     let isLeftMouseDown = false;
     let isPanningCamera = false;
     let isSpaceDown = false;
     let lastClickX = -9999;
     let lastClickY = -9999;
     let lastClickTime = 0;
-
-    let clusterRadiusSetting = parseInt(localStorage.getItem('farmer_cluster_radius') || '1', 10);
-    let isClusterRunning = false;
-
-    const dragStatusBadge = document.getElementById('dragStatusBadge');
-    const settingDragToggle = document.getElementById('settingDragToggle');
-    const clusterBadge = document.getElementById('clusterBadge');
-
-    function toggleDragAssist() {
-      gridDragActive = !gridDragActive;
-      dragStatusBadge.classList.toggle('active-mode', gridDragActive);
-      dragStatusBadge.textContent = gridDragActive ? '⚡ Sürükle: AÇIK' : '⚡ Sürükle: KAPALI';
-      settingDragToggle.classList.toggle('active', gridDragActive);
-      settingDragToggle.textContent = gridDragActive ? 'AÇIK' : 'KAPALI';
-      showToast(gridDragActive 
-        ? 'Sürükle-İşle Aktif! (Sol tık basılı tutup sürükleyerek tarlaları işle. Gezinmek için Sağ Tıkla sürükle)'
-        : 'Standart Tıklama Moduna Dönüldü');
-    }
-    dragStatusBadge.addEventListener('click', toggleDragAssist);
-    settingDragToggle.addEventListener('click', toggleDragAssist);
-
-    if (clusterBadge) {
-      clusterBadge.addEventListener('click', () => {
-        showToast('🌱 Toplu İşlem: Herhangi bir tarlaya Ctrl + Sol Tık yapın, temas halindeki tüm tarlalar otomatik sırayla işlensin!');
-      });
-    }
 
     let lastPanX = 0, lastPanY = 0;
 
@@ -1612,32 +1582,14 @@
     });
 
     canvas.addEventListener('mousedown', (e) => {
-      if (e.__synthetic) return;
-
-      // 1. Shift + Sol Tık: Kuyruğu güvenle durdur!
+      // Shift + Sol Tık: Kuyruğu güvenle durdur
       if (e.button === 0 && e.shiftKey) {
         e.preventDefault();
         e.stopImmediatePropagation();
         stopActionQueueSafely();
         return;
       }
-
-      // 2. Ctrl veya Cmd + Sol Tık: Akıllı Toplu Tarla İşleme!
-      if (e.button === 0 && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        runClusterAction(e.clientX, e.clientY);
-        return;
-      }
-
-      // 3. Standart Sol Tık: Sürükle-İşle için basılı tutmayı takip et
-      if (e.button === 0) {
-        isLeftMouseDown = true;
-        lastClickX = e.clientX;
-        lastClickY = e.clientY;
-        lastClickTime = performance.now();
-      }
-      // Not: Normal sol tık, sağ tık ve orta tık doğrudan Unity'ye geçer!
+      // Normal sol tık, sağ tık ve orta tık doğrudan ve saf olarak Unity motoruna iletilir!
     }, true);
 
     let isStoppingQueue = false;
@@ -1693,26 +1645,7 @@
       });
     }
 
-    window.addEventListener('mousemove', (e) => {
-      if (e.__synthetic) return;
-
-      if (isLeftMouseDown && gridDragActive) {
-        const dist = Math.hypot(e.clientX - lastClickX, e.clientY - lastClickY);
-        // Only trigger multi-tile assist when actively dragging across tiles
-        if (dist >= 20) {
-          const now = performance.now();
-          if (now - lastClickTime >= 35) {
-            lastClickX = e.clientX;
-            lastClickY = e.clientY;
-            lastClickTime = now;
-            dispatchDiscreteTileClick(e.clientX, e.clientY);
-          }
-        }
-      }
-    }, true);
-
     window.addEventListener('mouseup', (e) => {
-      if (e.__synthetic) return;
       isLeftMouseDown = false;
     }, true);
 
@@ -2613,25 +2546,19 @@
       }
     }
 
-    async function addTestGold(goldAmount = 50000, moneyAmount = 100000) {
+    async function addTestGold(goldAmount = 5000) {
       try {
-        showToast('⏳ Altın ve para ekleniyor...');
+        showToast('⏳ Altın ekleniyor...');
         const user = localStorage.getItem('farmer_last_user') || 'Noxaren';
         const res = await fetch('/api/offline/add_gold', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ nickname: user, gold: goldAmount, money: moneyAmount })
+          body: JSON.stringify({ nickname: user, gold: goldAmount })
         });
-        const text = await res.text();
-        let data;
-        try { data = JSON.parse(text); } catch(err) { throw new Error(`Yanıt: ${text.slice(0, 80)}`); }
+        const data = await res.json();
         if (data.status === 'ok') {
-          const patched = patchGameMemoryGold(data.total_gold, data.total_money);
-          const patchMsg = patched ? ' (Canlı Belleğe İşlendi!)' : ' (Diske Kaydedildi)';
-          showToast(`💰 +${goldAmount.toLocaleString()} Altın & +${moneyAmount.toLocaleString()} Para eklendi!${patchMsg}`);
-          if (offlineStatusText) {
-            offlineStatusText.textContent = `✅ Güncellendi (${data.total_gold} Altın, ${data.total_money} Para)`;
-          }
+          patchGameMemoryGold(data.total_gold, data.total_money);
+          showToast(`💰 +${goldAmount.toLocaleString()} Altın eklendi! (Toplam: ${data.total_gold})`);
         } else {
           showToast(`❌ Hata: ${data.message}`);
         }
@@ -2639,8 +2566,54 @@
         showToast(`❌ Altın ekleme hatası: ${e.message}`);
       }
     }
-    if (btnAddTestGold) btnAddTestGold.addEventListener('click', () => addTestGold(50000, 100000));
-    if (quickGoldBtn) quickGoldBtn.addEventListener('click', () => addTestGold(50000, 100000));
+
+    async function addTestMoney(moneyAmount = 25000) {
+      try {
+        showToast('⏳ Para ekleniyor...');
+        const user = localStorage.getItem('farmer_last_user') || 'Noxaren';
+        const res = await fetch('/api/offline/add_money', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ nickname: user, money: moneyAmount })
+        });
+        const data = await res.json();
+        if (data.status === 'ok') {
+          patchGameMemoryGold(data.total_gold, data.total_money);
+          showToast(`💵 +${moneyAmount.toLocaleString()} Para eklendi! (Toplam: ${data.total_money})`);
+        } else {
+          showToast(`❌ Hata: ${data.message}`);
+        }
+      } catch(e) {
+        showToast(`❌ Para ekleme hatası: ${e.message}`);
+      }
+    }
+
+    async function addTestXp(xpAmount = 1000) {
+      try {
+        showToast('⏳ XP ekleniyor...');
+        const user = localStorage.getItem('farmer_last_user') || 'Noxaren';
+        const res = await fetch('/api/offline/add_xp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ nickname: user, xp: xpAmount })
+        });
+        const data = await res.json();
+        if (data.status === 'ok') {
+          showToast(`⭐ +${xpAmount.toLocaleString()} XP eklendi! (Yeni Seviye: ${data.level})`);
+        } else {
+          showToast(`❌ Hata: ${data.message}`);
+        }
+      } catch(e) {
+        showToast(`❌ XP ekleme hatası: ${e.message}`);
+      }
+    }
+
+    const quickMoneyBtn = document.getElementById('quickMoneyBtn');
+    const quickXpBtn = document.getElementById('quickXpBtn');
+    if (btnAddTestGold) btnAddTestGold.addEventListener('click', () => addTestGold(5000));
+    if (quickGoldBtn) quickGoldBtn.addEventListener('click', () => addTestGold(5000));
+    if (quickMoneyBtn) quickMoneyBtn.addEventListener('click', () => addTestMoney(25000));
+    if (quickXpBtn) quickXpBtn.addEventListener('click', () => addTestXp(1000));
 
     const btnToggleOfflineMode = document.getElementById('btnToggleOfflineMode');
     if (btnToggleOfflineMode) {
