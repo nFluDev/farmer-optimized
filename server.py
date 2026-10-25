@@ -70,7 +70,7 @@ def create_jwt_token(username, identity):
         "sub": f"farmer-{username.lower()}",
         "preferred_username": username,
         "name": username,
-        "iss": "farmer-private-server",
+        "iss": "localhost",
         "aud": ["spacetimedb"],
         "iat": int(time.time()),
         "exp": int(time.time()) + 86400 * 365 # 1 year validity

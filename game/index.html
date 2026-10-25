@@ -9,7 +9,36 @@
   <!-- WebGL Context, Audio Hook & Network Optimizer -->
   <script>
     (function() {
-      // 0. Input Protection: Prevent Unity WebGL / Emscripten from capturing keyboard when typing in HTML inputs
+      // 0.0 Auto-clean stale or corrupted Addressables binary cache (/idbfs)
+      try {
+        const CACHE_CLEAN_TAG = 'farmer_clean_v20261026_1';
+        if (localStorage.getItem('farmer_cache_status') !== CACHE_CLEAN_TAG) {
+          if (window.indexedDB) {
+            window.indexedDB.deleteDatabase('/idbfs');
+            console.log('🧹 [CACHE] Bozuk Addressables IndexedDB önbelleği (/idbfs) sıfırlandı.');
+          }
+          localStorage.setItem('farmer_cache_status', CACHE_CLEAN_TAG);
+        }
+      } catch(e) {}
+
+      window.__clearAllCacheAndReload = function() {
+        try {
+          if (window.indexedDB) {
+            window.indexedDB.deleteDatabase('/idbfs');
+          }
+          if (window.caches) {
+            caches.keys().then(keys => keys.forEach(k => caches.delete(k)));
+          }
+          localStorage.removeItem('vp_website_session');
+          localStorage.removeItem('farmer_cache_status');
+          alert('Önbellek ve geçici veriler temizlendi! Sayfa yenileniyor...');
+          location.reload(true);
+        } catch(e) {
+          location.reload(true);
+        }
+      };
+
+      // 0.1 Input Protection: Prevent Unity WebGL / Emscripten from capturing keyboard when typing in HTML inputs
       const origAddEventListener = EventTarget.prototype.addEventListener;
       EventTarget.prototype.addEventListener = function(type, listener, options) {
         if (type === 'keydown' || type === 'keyup' || type === 'keypress') {
@@ -1038,11 +1067,18 @@
           </div>
           <div class="settings-row">
             <span>Test İçin Altın & Para Ekle:</span>
-            <button class="btn-action" id="btnAddTestGold" style="background:linear-gradient(180deg, #f59e0b, #d97706); color:#fff; font-weight:bold;">💰 +5.000 Altın & +50.000 Para</button>
+            <div style="display:flex; gap:6px;">
+              <button class="btn-action" id="btnAddTestGold" style="background:linear-gradient(180deg, #f59e0b, #d97706); color:#fff; font-weight:bold;">💰 Test: +5.000 Altın</button>
+              <button class="btn-action" id="btnAddTestMoney" style="background:linear-gradient(180deg, #10b981, #047857); color:#fff; font-weight:bold;">💵 Test: +25.000 Para</button>
+            </div>
+          </div>
+          <div class="settings-row">
+            <span>Tarayıcı Önbelleği (Bozuk Dosyaları Temizle):</span>
+            <button class="btn-action" onclick="window.__clearAllCacheAndReload()" style="background:#b91c1c; color:#fff; font-weight:bold;">🧹 Önbelleği Sıfırla</button>
           </div>
           <div class="settings-row">
             <span>Yerel Sunucu / VDS Kayıt Durumu:</span>
-            <span id="offlineStatusText" style="font-size:12px; font-weight:bold; color:#2e7d32;">✅ Canlı Senkronize (64 Tarla)</span>
+            <span id="offlineStatusText" style="font-size:12px; font-weight:bold; color:#2e7d32;">✅ Canlı Senkronize</span>
           </div>
         </div>
 
@@ -1140,6 +1176,9 @@
         <div style="border-top:1px solid #2f5235; padding-top:10px; margin-top:10px;">
           <div style="font-size:11px; color:#85a88e; margin-bottom:6px; font-weight:700;">KAYITLI / HAZIR HESAPLAR:</div>
           <div id="accountsList" style="max-height:160px; overflow-y:auto;"></div>
+          <div style="text-align:center; margin-top:10px;">
+            <button type="button" onclick="window.__clearAllCacheAndReload()" style="background:transparent; border:none; color:#f87171; font-size:11px; cursor:pointer; text-decoration:underline;">🧹 Tarayıcı Önbelleğini Sıfırla (Bozuk Dosyaları Onar)</button>
+          </div>
         </div>
       </div>
 
@@ -1156,6 +1195,9 @@
           <input type="text" id="regUsername" class="select-dropdown" placeholder="Yeni Kullanıcı Adı (en az 3 karakter)" />
           <input type="password" id="regPassword" class="select-dropdown" placeholder="Şifre (en az 4 karakter)" />
           <button class="btn-action" id="btnSubmitRegister" style="justify-content:center; background:linear-gradient(180deg, #388e3c, #1b5e20); font-weight:800; padding:9px;">🎉 Kayıt Ol ve Çiftliğe Başla</button>
+        </div>
+        <div style="text-align:center; margin-top:10px;">
+          <button type="button" onclick="window.__clearAllCacheAndReload()" style="background:transparent; border:none; color:#f87171; font-size:11px; cursor:pointer; text-decoration:underline;">🧹 Tarayıcı Önbelleğini Sıfırla (Bozuk Dosyaları Onar)</button>
         </div>
       </div>
     </div>
@@ -2348,7 +2390,7 @@
           localStorage.setItem('vp_website_session', JSON.stringify(session));
           localStorage.setItem('farmer_last_user', username);
           window.__captureLoginAccount(username, password);
-          showToast(`🎉 Kayıt başarılı! 50.000 Para + 5.000 Altın çiftliğinize aktarıldı.`);
+          showToast(`🎉 Kayıt başarılı! Çiftliğiniz oluşturuldu, bağlanılıyor...`);
           setTimeout(() => location.reload(), 800);
         } else {
           showToast(`❌ Kayıt başarısız: ${data.message || 'Kullanıcı adı kullanımda olabilir'}`);
@@ -2683,7 +2725,9 @@
 
     const quickMoneyBtn = document.getElementById('quickMoneyBtn');
     const quickXpBtn = document.getElementById('quickXpBtn');
+    const btnAddTestMoney = document.getElementById('btnAddTestMoney');
     if (btnAddTestGold) btnAddTestGold.addEventListener('click', () => addTestGold(5000));
+    if (btnAddTestMoney) btnAddTestMoney.addEventListener('click', () => addTestMoney(25000));
     if (quickGoldBtn) quickGoldBtn.addEventListener('click', () => addTestGold(5000));
     if (quickMoneyBtn) quickMoneyBtn.addEventListener('click', () => addTestMoney(25000));
     if (quickXpBtn) quickXpBtn.addEventListener('click', () => addTestXp(1000));
