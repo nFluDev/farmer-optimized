@@ -2543,6 +2543,11 @@
         } catch(e) {}
       }
 
+      // If active session cookie exists on VDS, accept session
+      if (!isValidSession && document.cookie.includes('active_user=')) {
+        isValidSession = true;
+      }
+
       if (!isValidSession) {
         renderAccounts();
         accountModal.classList.add('active');
@@ -2662,10 +2667,24 @@
       }
     }
 
+    function getActiveUser() {
+      if (window.__activeUsername) return window.__activeUsername;
+      const match = document.cookie.match(/active_user=([^;]+)/);
+      if (match) return decodeURIComponent(match[1]);
+      const last = localStorage.getItem('farmer_last_user');
+      if (last) return last;
+      const badge = document.getElementById('currentAccountBadge')?.textContent;
+      if (badge && badge !== 'Hesap' && badge !== 'Giriş Yap') return badge;
+      const accs = getAccounts();
+      const def = accs.find(a => a.isDefault) || accs[0];
+      if (def && def.username) return def.username;
+      return 'Noxaren';
+    }
+
     async function addTestGold(goldAmount = 5000) {
       try {
         showToast('⏳ Altın ekleniyor...');
-        const user = localStorage.getItem('farmer_last_user') || 'Noxaren';
+        const user = getActiveUser();
         const res = await fetch('/api/offline/add_gold', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2686,7 +2705,7 @@
     async function addTestMoney(moneyAmount = 25000) {
       try {
         showToast('⏳ Para ekleniyor...');
-        const user = localStorage.getItem('farmer_last_user') || 'Noxaren';
+        const user = getActiveUser();
         const res = await fetch('/api/offline/add_money', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2707,7 +2726,7 @@
     async function addTestXp(xpAmount = 1000) {
       try {
         showToast('⏳ XP ekleniyor...');
-        const user = localStorage.getItem('farmer_last_user') || 'Noxaren';
+        const user = getActiveUser();
         const res = await fetch('/api/offline/add_xp', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

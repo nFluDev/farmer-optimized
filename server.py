@@ -191,10 +191,8 @@ def create_starter_farm(username, identity, player_id):
             if len(row) > 1:
                 row[1] = [identity]
 
-    # Save to disk
-    save_path = get_user_save_path(username)
-    with open(save_path, "w", encoding="utf-8") as f:
-        json.dump(save, f, indent=2, ensure_ascii=False)
+    # Save to database (PostgreSQL) and disk
+    save_user_farm(username, save)
     
     return save
 
@@ -782,7 +780,7 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
             key = self.headers.get("Sec-WebSocket-Key", "")
             magic = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
             accept = base64.b64encode(hashlib.sha1((key + magic).encode()).digest()).decode()
-            proto = self.headers.get("Sec-WebSocket-Protocol", "v1.bsatn.spacetimedb")
+            proto = self.headers.get("Sec-WebSocket-Protocol", "v2.bsatn.spacetimedb")
 
             handshake = (
                 "HTTP/1.1 101 Switching Protocols\r\n"
@@ -827,25 +825,34 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                     active_user = user_record.get("username", "Farmer")
                 else:
                     active_user = "Farmer"
-                    user_record = {"username": active_user, "identity": "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9"}
+                    user_record = {"username": active_user, "identity": SPACETIME_SERVER_IDENTITY}
 
-            identity = user_record.get("identity", "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9")
+            identity = SPACETIME_SERVER_IDENTITY
             token = token_param if token_param else create_jwt_token(active_user, identity)
 
-            # Load the verified working SpacetimeDB InitialConnection template
-            init_template = os.path.join(OFFLINE_DIR, "initial_world_template.bin")
-            if os.path.exists(init_template):
-                with open(init_template, "rb") as f:
-                    init_data = bytearray(f.read())
-                # If connection_id (32 hex characters = 16 bytes) is provided by client, patch connection ID at offset 428..444
-                if conn_id_param and len(conn_id_param) == 32:
-                    try:
-                        cid_bytes = bytes.fromhex(conn_id_param)[::-1]
-                        init_data[428:444] = cid_bytes
-                    except Exception:
-                        pass
-                self.connection.sendall(bytes(init_data))
-                self.log_message(f"📦 [WEBSOCKET] SpacetimeDB InitialConnection paketi iletildi ({len(init_data)} bayt, {active_user}, cid: {conn_id_param or 'template'})")
+            # Build exact BSATN ServerMessage::InitialConnection for v2.bsatn.spacetimedb
+            # Tag 0x00 (variant 0: InitialConnection)
+            # Field 1: identity (32 bytes raw LE)
+            # Field 2: connection_id (16 bytes u128 LE)
+            # Field 3: token (uint32 LE length + UTF-8 string bytes)
+            clean_id = (identity[2:] if identity.startswith("0x") else identity).lower().ljust(64, '0')[:64]
+            id_bytes = bytes.fromhex(clean_id)[::-1]
+
+            if conn_id_param and len(conn_id_param) == 32:
+                try:
+                    cid_bytes = bytes.fromhex(conn_id_param)[::-1]
+                except Exception:
+                    cid_bytes = bytes.fromhex("908f7e6d5c4b3a291807f6e5d4c3b2a1")
+            else:
+                cid_bytes = bytes.fromhex("908f7e6d5c4b3a291807f6e5d4c3b2a1")
+
+            token_bytes = token.encode("utf-8")
+            token_len_bytes = len(token_bytes).to_bytes(4, "little")
+
+            initial_payload = bytes([0x00]) + id_bytes + cid_bytes + token_len_bytes + token_bytes
+            send_ws_frame(self.connection, 2, initial_payload)
+            send_ws_frame(self.connection, 9, b"")
+            self.log_message(f"📦 [WEBSOCKET] SpacetimeDB v2 InitialConnection paketi iletildi ({len(initial_payload)} bayt, {active_user}, cid: {conn_id_param or 'default'})")
 
             client_sock = self.connection
             client_sock.settimeout(60.0)
@@ -882,15 +889,12 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                     self.log_message(f"📥 [WEBSOCKET RECV] Opcode: {opcode}, Len: {len(payload) if payload else 0}, Hex: {payload.hex() if payload else ''}")
                     # When client sends ClientMessage::Subscribe, reply with SubscribeApplied so client proceeds to farm
                     if payload and len(payload) >= 5 and opcode == 2:
-                        # Extract RequestId / QuerySetId from payload
-                        qid = payload[2:6] if (len(payload) >= 6 and payload[1] in [1, 2, 3]) else payload[1:5]
+                        # Variant 0 (Subscribe): [0x00, qid (4 bytes), ...]
+                        qid = payload[1:5] if payload[0] == 0 else (payload[2:6] if len(payload) >= 6 else payload[:4])
                         try:
-                            # ServerMessage::SubscribeApplied variant 1 (1 field: RequestId)
-                            sub_applied_v1 = bytes([0x01, 0x01]) + qid
-                            send_ws_frame(client_sock, 2, sub_applied_v1)
-                            # ServerMessage::SubscribeApplied variant 1 (2 fields: RequestId + empty table updates list)
-                            sub_applied_v2 = bytes([0x01, 0x02]) + qid + bytes([0x00, 0x00, 0x00, 0x00])
-                            send_ws_frame(client_sock, 2, sub_applied_v2)
+                            # ServerMessage::SubscribeApplied variant 1: [0x01, qid (4 bytes)]
+                            sub_applied = bytes([0x01]) + qid
+                            send_ws_frame(client_sock, 2, sub_applied)
                             self.log_message(f"✅ [WEBSOCKET] SubscribeApplied gönderildi (qid: {int.from_bytes(qid, 'little')})")
                         except Exception as ex:
                             self.log_message(f"⚠️ [WEBSOCKET] SubscribeApplied hatası: {ex}")
