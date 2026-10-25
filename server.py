@@ -109,8 +109,6 @@ def init_default_accounts():
     if changed:
         save_users(users)
 
-init_default_accounts()
-
 # ==============================================================================
 # 2. FARM SAVE FILE GENERATOR & STORAGE
 # ==============================================================================
@@ -340,6 +338,18 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=GAME_DIR, **kwargs)
+
+    def translate_path(self, path):
+        """Map URL paths so that /game, /game/, /game/Build/..., /root/Addressables/ map directly to GAME_DIR."""
+        clean = path.split('?', 1)[0].split('#', 1)[0]
+        if clean in ['/game', '/game/', '/']:
+            return os.path.join(GAME_DIR, 'index.html')
+        elif clean.startswith('/game/'):
+            clean = '/' + clean[6:]
+        elif clean.startswith('/root/Addressables/'):
+            clean = '/Addressables/' + clean[19:]
+            
+        return super().translate_path(clean)
 
     def log_message(self, fmt, *args):
         sys.stdout.write(f"[{time.strftime('%H:%M:%S')}] {fmt % args}\n")
@@ -698,6 +708,7 @@ class ThreadingHTTPServer(http.server.ThreadingHTTPServer):
 
 def run():
     db_manager.init_db()
+    init_default_accounts()
     server_address = ("0.0.0.0", PORT)
     httpd = ThreadingHTTPServer(server_address, StandalonePrivateServerHandler)
     sys.stdout.write("=" * 65 + "\n")
