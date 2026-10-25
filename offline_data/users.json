@@ -1,0 +1,16 @@
+{
+  "noxaren": {
+    "username": "Noxaren",
+    "password_hash": "8a22f446d5db76db39e0bbbbf9c5ee204d2ed02e41c72f9e35bb39e993fbbc5e",
+    "identity": "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9",
+    "player_id": 28751,
+    "created_at": 1792870813
+  },
+  "ciftcimehmet": {
+    "username": "CiftciMehmet",
+    "password_hash": "9e95e90777ec86a25fbd6b9a8787be3c0f9d5b5084b1da28f25a2f993e0b1622",
+    "identity": "0xc200fe6b845c5e998c33308c92bc0845c1352a4befd099688fb60ae1e330536f",
+    "player_id": 10002,
+    "created_at": 1792953189
+  }
+}
