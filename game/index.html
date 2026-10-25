@@ -835,6 +835,25 @@
       border-radius: 4px;
       margin-left: 6px;
     }
+
+    /* Toplu Tarla İşleme Ripple Efekti */
+    .cluster-ripple {
+      position: fixed;
+      pointer-events: none;
+      width: 44px;
+      height: 44px;
+      margin-left: -22px;
+      margin-top: -22px;
+      border: 3px solid rgba(139, 228, 74, 0.95);
+      border-radius: 50%;
+      box-shadow: 0 0 20px rgba(139, 228, 74, 0.8), inset 0 0 10px rgba(139, 228, 74, 0.5);
+      animation: clusterPulse 0.7s cubic-bezier(0.1, 0.85, 0.25, 1) forwards;
+      z-index: 99999;
+    }
+    @keyframes clusterPulse {
+      0% { transform: scale(0.2) rotate(0deg); opacity: 1; }
+      100% { transform: scale(4.5) rotate(45deg); opacity: 0; }
+    }
   </style>
 </head>
 <body>
@@ -851,7 +870,10 @@
           <span id="dragStatusBadge" class="hud-badge interactive active-mode" title="Sürükle-İşle Modu: Sol tık basılı tutup sürükleyerek tarlaları işle (Kısayol: Ctrl+H)">
             ⚡ Sürükle: AÇIK
           </span>
-          <button id="stopQueueHudBtn" class="hud-btn" style="background: rgba(185, 42, 42, 0.85); border-color: rgba(255, 95, 95, 0.7); font-weight: 800;" title="Karakteri Durdur / Kuyruğu İptal Et (Kısayol: ESC veya Ctrl+Sol Tık)">
+          <span id="clusterBadge" class="hud-badge interactive active-mode" title="Toplu İşlem: Ctrl + Sol Tık ile temas halindeki tüm tarlaları tek tıkla sırayla işle!">
+            🌱 Toplu: Ctrl+Tık
+          </span>
+          <button id="stopQueueHudBtn" class="hud-btn" style="background: rgba(185, 42, 42, 0.85); border-color: rgba(255, 95, 95, 0.7); font-weight: 800;" title="Karakteri Durdur / Kuyruğu İptal Et (Kısayol: ESC veya Shift+Sol Tık)">
             🛑 Durdur
           </button>
           <span id="harvestTimerBadge" class="hud-badge alarm-active" style="display:none;" title="Hasat Zaman Sayacı">
@@ -911,6 +933,14 @@
           <div class="settings-row">
             <span>Sürükle-İşle Grid Modu (Sol tıkla sürükleyerek sür/gübrele/sula/ek/hasat et):</span>
             <button class="btn-action active" id="settingDragToggle">AÇIK</button>
+          </div>
+          <div class="settings-row">
+            <span>⚡ Toplu Tarla İşleme (Ctrl + Sol Tık etki alanı):</span>
+            <select id="clusterRadiusSelect" class="select-dropdown">
+              <option value="1">4 - 9 Tarla (3x3 Küme - Önerilen)</option>
+              <option value="2">16 Tarla (4x4 Büyük Küme)</option>
+              <option value="3">25+ Tarla (5x5 Mega Alan)</option>
+            </select>
           </div>
           <div class="settings-row">
             <span>Kamera Zum Kontrolleri:</span>
@@ -1196,6 +1226,8 @@
     // ========================================================
     // 3. SMOOTH IN-GAME ZOOM & CAMERA RESET
     // ========================================================
+    let currentZoomFactor = 1.0;
+
     function sendZoomScroll(deltaY) {
       const rect = canvas.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
@@ -1222,18 +1254,23 @@
 
       const dir = Math.sign(e.deltaY);
       if (dir === 0) return;
+      if (dir < 0) currentZoomFactor = Math.min(2.0, currentZoomFactor * 1.12);
+      else currentZoomFactor = Math.max(0.5, currentZoomFactor / 1.12);
       sendZoomScroll(dir * 120);
     }, { passive: false, capture: true });
 
     document.getElementById('zoomInBtn').addEventListener('click', () => {
+      currentZoomFactor = Math.min(2.0, currentZoomFactor * 1.15);
       sendZoomScroll(-140);
       showToast('🔍 Yakınlaştırıldı');
     });
     document.getElementById('zoomOutBtn').addEventListener('click', () => {
+      currentZoomFactor = Math.max(0.5, currentZoomFactor / 1.15);
       sendZoomScroll(140);
       showToast('🔍 Uzaklaştırıldı');
     });
     document.getElementById('resetZoomBtn').addEventListener('click', () => {
+      currentZoomFactor = 1.0;
       for (let i = 0; i < 4; i++) {
         setTimeout(() => sendZoomScroll(-100), i * 30);
       }
@@ -1241,7 +1278,7 @@
     });
 
     // ========================================================
-    // 4. SÜRÜKLE-İŞLE & GRID FIRING (BASILI TUTUP SÜR, GÜBRELE, EK, HASAT ET)
+    // 4. SÜRÜKLE-İŞLE & TOPLU TARLA İŞLEME (CLUSTER HARVEST)
     // ========================================================
     let gridDragActive = true;
     let isLeftMouseDown = false;
@@ -1251,8 +1288,12 @@
     let lastClickY = -9999;
     let lastClickTime = 0;
 
+    let clusterRadiusSetting = parseInt(localStorage.getItem('farmer_cluster_radius') || '1', 10);
+    let isClusterRunning = false;
+
     const dragStatusBadge = document.getElementById('dragStatusBadge');
     const settingDragToggle = document.getElementById('settingDragToggle');
+    const clusterBadge = document.getElementById('clusterBadge');
 
     function toggleDragAssist() {
       gridDragActive = !gridDragActive;
@@ -1266,6 +1307,12 @@
     }
     dragStatusBadge.addEventListener('click', toggleDragAssist);
     settingDragToggle.addEventListener('click', toggleDragAssist);
+
+    if (clusterBadge) {
+      clusterBadge.addEventListener('click', () => {
+        showToast('🌱 Toplu İşlem: Herhangi bir tarlaya Ctrl + Sol Tık yapın, temas halindeki tüm tarlalar otomatik sırayla işlensin!');
+      });
+    }
 
     let lastPanX = 0, lastPanY = 0;
 
@@ -1296,6 +1343,77 @@
       }, 16);
     }
 
+    function createClusterRipple(x, y) {
+      const ripple = document.createElement('div');
+      ripple.className = 'cluster-ripple';
+      ripple.style.left = x + 'px';
+      ripple.style.top = y + 'px';
+      document.body.appendChild(ripple);
+      setTimeout(() => ripple.remove(), 750);
+    }
+
+    // Akıllı Toplu Tarla İşleme: Tıklanan tarlayı ve temas halindeki tüm tarlaları izometrik grid düzeninde sırayla kuyruğa alır
+    function runClusterAction(originX, originY) {
+      if (isClusterRunning) return;
+      isClusterRunning = true;
+
+      createClusterRipple(originX, originY);
+
+      const zoom = currentZoomFactor || 1.0;
+      const DX = Math.round(58 * zoom);
+      const DY = Math.round(29 * zoom);
+
+      // İzometrik grid açılımları: Merkez (0,0) + 4 doğrudan temas eden komşu + 4 çapraz temas eden komşu
+      const offsets = [
+        [0, 0],       // 1. Tıklanan merkez tarla
+        [DX, DY],     // 2. Doğu-Güney komşu
+        [-DX, DY],    // 3. Batı-Güney komşu
+        [DX, -DY],    // 4. Doğu-Kuzey komşu
+        [-DX, -DY],   // 5. Batı-Kuzey komşu
+        [0, 2 * DY],  // 6. Güney komşu (2x2 çaprazı)
+        [0, -2 * DY], // 7. Kuzey komşu
+        [2 * DX, 0],  // 8. Doğu komşu
+        [-2 * DX, 0]  // 9. Batı komşu
+      ];
+
+      // Ayarlardan daha geniş küme seçildiyse dış halkaları ekle (16 veya 25 tarla):
+      if (clusterRadiusSetting >= 2) {
+        offsets.push(
+          [2 * DX, 2 * DY], [-2 * DX, 2 * DY], [2 * DX, -2 * DY], [-2 * DX, -2 * DY],
+          [DX, 3 * DY], [-DX, 3 * DY], [DX, -3 * DY], [-DX, -3 * DY],
+          [3 * DX, DY], [-3 * DX, DY], [3 * DX, -DY], [-3 * DX, -DY]
+        );
+      }
+      if (clusterRadiusSetting >= 3) {
+        offsets.push(
+          [0, 4 * DY], [0, -4 * DY], [4 * DX, 0], [-4 * DX, 0],
+          [2 * DX, 4 * DY], [-2 * DX, 4 * DY], [2 * DX, -2 * DY], [-2 * DX, -2 * DY],
+          [4 * DX, 2 * DY], [-4 * DX, 2 * DY], [4 * DX, -2 * DY], [-4 * DX, -2 * DY]
+        );
+      }
+
+      showToast(`🌾 Toplu İşlem: Temas halindeki tarlalar sırayla işleniyor... (${offsets.length} nokta)`);
+
+      const stepDelay = 45; // ms gecikme ile Unity eylem kuyruğuna kusursuz iletim
+      offsets.forEach(([ox, oy], idx) => {
+        setTimeout(() => {
+          const targetX = originX + ox;
+          const targetY = originY + oy;
+          const rect = canvas.getBoundingClientRect();
+          if (targetX >= rect.left && targetX <= rect.right && targetY >= rect.top && targetY <= rect.bottom) {
+            dispatchDiscreteTileClick(targetX, targetY);
+          }
+
+          if (idx === offsets.length - 1) {
+            setTimeout(() => {
+              isClusterRunning = false;
+              showToast('✅ Toplu Tarla İşleme Tamamlandı (Tüm tarlalar kuyrukta!)');
+            }, 60);
+          }
+        }, idx * stepDelay);
+      });
+    }
+
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Space' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') {
         isSpaceDown = true;
@@ -1308,22 +1426,30 @@
     canvas.addEventListener('mousedown', (e) => {
       if (e.__synthetic) return;
 
-      // If user holds Ctrl or Cmd on canvas: cancel queue safely!
-      if (e.button === 0 && (e.ctrlKey || e.metaKey)) {
+      // 1. Shift + Sol Tık: Kuyruğu güvenle durdur!
+      if (e.button === 0 && e.shiftKey) {
         e.preventDefault();
         e.stopImmediatePropagation();
         stopActionQueueSafely();
         return;
       }
 
-      // Track left mouse button for drag assist (never block native clicks!)
+      // 2. Ctrl veya Cmd + Sol Tık: Akıllı Toplu Tarla İşleme!
+      if (e.button === 0 && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        runClusterAction(e.clientX, e.clientY);
+        return;
+      }
+
+      // 3. Standart Sol Tık: Sürükle-İşle için basılı tutmayı takip et
       if (e.button === 0) {
         isLeftMouseDown = true;
         lastClickX = e.clientX;
         lastClickY = e.clientY;
         lastClickTime = performance.now();
       }
-      // Note: Left clicks, right clicks, and middle clicks pass directly to Unity!
+      // Not: Normal sol tık, sağ tık ve orta tık doğrudan Unity'ye geçer!
     }, true);
 
     let isStoppingQueue = false;
@@ -2122,6 +2248,16 @@
     const STORAGE_KEY = 'farmer_reborn_dpr';
     const savedSetting = localStorage.getItem(STORAGE_KEY) || '1.0';
     dprSelect.value = savedSetting;
+
+    const clusterRadiusSelect = document.getElementById('clusterRadiusSelect');
+    if (clusterRadiusSelect) {
+      clusterRadiusSelect.value = clusterRadiusSetting.toString();
+      clusterRadiusSelect.addEventListener('change', () => {
+        clusterRadiusSetting = parseInt(clusterRadiusSelect.value, 10) || 1;
+        localStorage.setItem('farmer_cluster_radius', clusterRadiusSetting.toString());
+        showToast(`Toplu İşleme Alanı: ${clusterRadiusSelect.options[clusterRadiusSelect.selectedIndex].text}`);
+      });
+    }
 
     function getCurrentDpr() {
       return parseFloat(dprSelect.value) || 1.0;
