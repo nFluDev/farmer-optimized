@@ -306,10 +306,24 @@ def db_load_farm(username):
     return None
 
 
+def sanitize_null_bytes(obj):
+    """Recursively sanitize string NUL bytes to avoid PostgreSQL string literal errors."""
+    if isinstance(obj, str):
+        return obj.replace("\x00", "").replace("\u0000", "")
+    elif isinstance(obj, list):
+        return [sanitize_null_bytes(item) for item in obj]
+    elif isinstance(obj, dict):
+        return {sanitize_null_bytes(k): sanitize_null_bytes(v) for k, v in obj.items()}
+    return obj
+
 def db_save_farm(username, farm_data):
     """Save player farm to PostgreSQL and JSON."""
     clean_user = re.sub(r'[^a-zA-Z0-9_]', '', username.lower())
+    farm_data = sanitize_null_bytes(farm_data)
     identity = farm_data.get("identity", "0xc200")
+    nick = farm_data.get("nickname", username)
+    if nick:
+        nick = nick.replace("\x00", "").replace("\u0000", "").strip()
 
     # 1. Save to PostgreSQL
     conn = get_pg_connection()
@@ -323,7 +337,7 @@ def db_save_farm(username, farm_data):
                         identity = EXCLUDED.identity,
                         data = EXCLUDED.data,
                         updated_at = NOW();
-                """, (farm_data.get("nickname", username), identity, Json(farm_data)))
+                """, (nick if nick else username, identity, Json(farm_data)))
         except Exception as e:
             sys.stdout.write(f"⚠️ [PostgreSQL Save Farm Error] {e}\n")
 

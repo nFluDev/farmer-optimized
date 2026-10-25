@@ -400,9 +400,47 @@ def build_subscribe_applied(req_id_bytes, qid_bytes, tables_data=None):
         packet.append(0x01) # tag: RowOffsets
         packet.extend(struct.pack("<I", len(offsets)))
         for o in offsets:
-            packet.extend(struct.pack("<I", o))
+            packet.extend(struct.pack("<Q", o)) # 8-byte uint64 LE (Fixes ArgumentOutOfRangeException)
         packet.extend(struct.pack("<I", len(rows_data)))
         packet.extend(rows_data)
+        
+    return bytes(packet)
+
+def build_transaction_update(qid_bytes, tables_data):
+    """Build exact SpacetimeDB v2 BSATN ServerMessage::TransactionUpdate frame."""
+    packet = bytearray([0x00, 0x04]) # envelope: 0x00, tag: 0x04 (TransactionUpdate)
+    packet.extend(struct.pack("<I", 1)) # count of query_sets: 1
+    packet.extend(qid_bytes) # query_set_id (4B)
+    packet.extend(struct.pack("<I", len(tables_data))) # count of tables
+    
+    for tbl_name, rows in tables_data:
+        tbl_bytes = tbl_name.encode("utf-8")
+        packet.extend(struct.pack("<I", len(tbl_bytes)))
+        packet.extend(tbl_bytes)
+        
+        packet.extend(struct.pack("<I", 1)) # 1 TableUpdateRows
+        packet.append(0x00) # TableUpdateRows::PersistentTable (variant 0)
+        
+        # PersistentTableRows: inserts
+        rows_data = bytearray()
+        offsets = []
+        cur_off = 0
+        for r in rows:
+            offsets.append(cur_off)
+            cur_off += len(r)
+            rows_data.extend(r)
+            
+        packet.append(0x01) # tag: RowOffsets
+        packet.extend(struct.pack("<I", len(offsets)))
+        for o in offsets:
+            packet.extend(struct.pack("<Q", o)) # 8-byte u64 LE!
+        packet.extend(struct.pack("<I", len(rows_data)))
+        packet.extend(rows_data)
+        
+        # PersistentTableRows: deletes (empty)
+        packet.append(0x01) # tag: RowOffsets
+        packet.extend(struct.pack("<I", 0)) # 0 offsets
+        packet.extend(struct.pack("<I", 0)) # 0 bytes
         
     return bytes(packet)
 
@@ -1058,13 +1096,32 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                                 )
                                 serialized_pc = serialize_player_character_row(identity)
 
-                                # Always send clean 14-byte SubscribeApplied (empty tables array)
-                                # SpacetimeDB v2 BSATN: [0x00 (uncompressed), 0x01 (SubscribeApplied), req_id (4B), qid (4B), 4 zero bytes (0 tables)]
+                                # Check if user already has a registered player in DB
+                                has_player = False
+                                if user_save:
+                                    p_rows = user_save.get("player", [{}])[0].get("rows", [])
+                                    if p_rows and len(p_rows[0]) > 2 and p_rows[0][2]:
+                                        has_player = True
+                                        nick = p_rows[0][2]
+                                    elif user_save.get("nickname"):
+                                        has_player = True
+                                        nick = user_save.get("nickname")
+
                                 qid_num = int.from_bytes(qid, "little")
                                 req_id_num = int.from_bytes(req_id, "little")
-                                sub_applied = bytes([0x00, 0x01]) + req_id + qid + bytes([0x00, 0x00, 0x00, 0x00])
-                                send_ws_frame(client_sock, 2, sub_applied)
-                                self.log_message(f"✅ [WEBSOCKET] SubscribeApplied iletildi (qid: {qid_num}, req_id: {req_id_num}, user: {active_user})")
+
+                                if has_player and (qid_num == 1 or any("player" in q.lower() for q in queries)):
+                                    tables_data = [
+                                        ("player", [serialized_player]),
+                                        ("player_character", [serialized_pc])
+                                    ]
+                                    sub_applied = build_subscribe_applied(req_id, qid, tables_data)
+                                    send_ws_frame(client_sock, 2, sub_applied)
+                                    self.log_message(f"✅ [WEBSOCKET] SubscribeApplied (Kayıtlı Oyuncu: {nick}, qid: {qid_num}, req_id: {req_id_num}) iletildi")
+                                else:
+                                    sub_applied = bytes([0x00, 0x01]) + req_id + qid + bytes([0x00, 0x00, 0x00, 0x00])
+                                    send_ws_frame(client_sock, 2, sub_applied)
+                                    self.log_message(f"✅ [WEBSOCKET] SubscribeApplied (Boş/Yeni Kayıt, qid: {qid_num}, req_id: {req_id_num}, user: {active_user}) iletildi")
 
                             elif msg_tag == 1: # Unsubscribe
                                 req_id = payload[1:5] if len(payload) >= 5 else b"\x01\x00\x00\x00"
@@ -1092,8 +1149,18 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                                 self.log_message(f"⚡ [CALL REDUCER] Reducer: '{reducer_name}', req_id: {int.from_bytes(req_id, 'little')}, user: '{active_user}'")
 
                                 if reducer_name == "register":
-                                    nick_len = int.from_bytes(args_data[:4], "little") if len(args_data) >= 4 else 0
-                                    chosen_nick = args_data[4:4+nick_len].decode("utf-8", errors="ignore") if nick_len > 0 else active_user
+                                    # Extract nickname properly without NUL bytes or length-byte artifacts
+                                    if len(args_data) >= 8:
+                                        str_len = int.from_bytes(args_data[4:8], "little")
+                                        chosen_nick = args_data[8:8+str_len].decode("utf-8", errors="ignore").replace("\x00", "").strip()
+                                    elif len(args_data) >= 4:
+                                        str_len = int.from_bytes(args_data[:4], "little")
+                                        chosen_nick = args_data[4:4+str_len].decode("utf-8", errors="ignore").replace("\x00", "").strip()
+                                    else:
+                                        chosen_nick = active_user
+                                    if not chosen_nick:
+                                        chosen_nick = active_user
+
                                     self.log_message(f"📝 [REGISTER REDUCER] Nickname seçildi: '{chosen_nick}' (Kullanıcı: {active_user})")
                                     
                                     # Save player nickname in DB
@@ -1105,6 +1172,21 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                                         if len(user_save["player"][0]["rows"]) > 0:
                                             user_save["player"][0]["rows"][0][2] = chosen_nick
                                     save_user_farm(active_user, user_save)
+
+                                    # Build serialized player & character rows with chosen nickname
+                                    p_id = 28751
+                                    ser_p = serialize_player_row(
+                                        identity, p_id, chosen_nick, 2500, 20, 0, 1, 1, 20, 1
+                                    )
+                                    ser_pc = serialize_player_character_row(identity)
+
+                                    # Send TransactionUpdate (tag 0x04) inserting the player and character rows!
+                                    tx_update = build_transaction_update(b"\x01\x00\x00\x00", [
+                                        ("player", [ser_p]),
+                                        ("player_character", [ser_pc])
+                                    ])
+                                    send_ws_frame(client_sock, 2, tx_update)
+                                    self.log_message(f"📦 [TRANSACTION UPDATE] Player & Character satırları iletildi ({chosen_nick})")
 
                                 # Reply with exact SpacetimeDB v2 ServerMessage::ReducerResult (tag 0x06):
                                 # [0x00 (envelope: uncompressed), 0x06 (tag: ReducerResult), req_id (4B), timestamp (8B i64 nanos), 0x01 (tag: OkEmpty)]
