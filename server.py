@@ -675,24 +675,24 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(content)
 
     def guess_type(self, path):
-        """Set correct MIME types and gzip/brotli encodings."""
-        ctype = super().guess_type(path)
-        if path.endswith(".unityweb") or path.endswith(".wasm.unityweb") or path.endswith(".data.unityweb"):
-            return "application/octet-stream"
-        if path.endswith(".wasm"):
+        """Set correct MIME types for Unity WebGL files."""
+        if path.endswith(".wasm") or path.endswith(".wasm.unityweb"):
             return "application/wasm"
-        if path.endswith(".js"):
+        if path.endswith(".js") or path.endswith(".framework.js.unityweb") or path.endswith(".loader.js"):
             return "application/javascript"
-        return ctype
+        if path.endswith(".data") or path.endswith(".data.unityweb") or path.endswith(".bundle") or path.endswith(".bin"):
+            return "application/octet-stream"
+        if path.endswith(".json"):
+            return "application/json"
+        if path.endswith(".hash") or path.endswith(".txt"):
+            return "text/plain"
+        return super().guess_type(path)
 
     def end_headers(self):
-        """Add gzip/brotli Content-Encoding and CORS headers for Unity WebGL files."""
+        """Add brotli Content-Encoding and CORS headers for Unity WebGL files."""
         req_path = self.path.split("?")[0]
-        if req_path.endswith(".unityweb"):
-            if "wasm" in req_path or "data" in req_path:
-                self.send_header("Content-Encoding", "br")
-            else:
-                self.send_header("Content-Encoding", "gzip")
+        if req_path.endswith(".unityweb") or req_path.endswith(".br"):
+            self.send_header("Content-Encoding", "br")
         self.send_header("Cross-Origin-Opener-Policy", "same-origin")
         self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
         self.send_header("Access-Control-Allow-Origin", "*")
