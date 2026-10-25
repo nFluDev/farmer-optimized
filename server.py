@@ -24,6 +24,7 @@ import uuid
 import re
 import copy
 from urllib.parse import urlparse, parse_qs
+import db_manager
 
 PORT = int(os.environ.get('PORT', 5555))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -44,21 +45,13 @@ CONFIG_CACHE = {}
 # ==============================================================================
 
 def load_users():
-    """Load all registered users from disk."""
-    if os.path.exists(USERS_FILE):
-        try:
-            with open(USERS_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception as e:
-            sys.stdout.write(f"⚠️ Error loading users.json: {e}\n")
-    return {}
+    """Load all registered users from database (PostgreSQL) or fallback to disk."""
+    return db_manager.db_load_users()
 
 def save_users(users_dict):
-    """Save registered users atomically to disk."""
-    temp_path = USERS_FILE + ".tmp"
-    with open(temp_path, "w", encoding="utf-8") as f:
-        json.dump(users_dict, f, indent=2, ensure_ascii=False)
-    os.replace(temp_path, USERS_FILE)
+    """Save registered users to database (PostgreSQL) and disk atomically."""
+    for u in users_dict.values():
+        db_manager.db_save_user(u)
 
 def hash_password(password, salt="farmer_reborn_salt"):
     """Hash password using salted SHA-256."""
@@ -191,32 +184,12 @@ def create_starter_farm(username, identity, player_id):
     return save
 
 def load_user_farm(username):
-    """Load user save or initialize starter farm if missing."""
-    save_path = get_user_save_path(username)
-    if os.path.exists(save_path):
-        try:
-            with open(save_path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception as e:
-            sys.stdout.write(f"⚠️ Error loading save for {username}: {e}\n")
-    
-    # Try generic savegame.json or noxaren.json
-    fallback_path = os.path.join(OFFLINE_DIR, "savegame.json")
-    if os.path.exists(fallback_path):
-        try:
-            with open(fallback_path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return None
+    """Load user save from database (PostgreSQL) or fallback to disk."""
+    return db_manager.db_load_farm(username)
 
 def save_user_farm(username, save_data):
-    """Save player farm data atomically."""
-    save_path = get_user_save_path(username)
-    temp_path = save_path + ".tmp"
-    with open(temp_path, "w", encoding="utf-8") as f:
-        json.dump(save_data, f, indent=2, ensure_ascii=False)
-    os.replace(temp_path, save_path)
+    """Save player farm data to database (PostgreSQL) and disk."""
+    db_manager.db_save_farm(username, save_data)
 
 # ==============================================================================
 # 3. SPACETIMEDB SQL RESPONSE FORMATTER
@@ -377,11 +350,17 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
         auth = self.headers.get("Authorization", "")
         if auth.startswith("Bearer "):
             token = auth[7:].strip()
+            cached_name = db_manager.redis_get_session(token)
+            if cached_name:
+                return cached_name
             parts = token.split(".")
             if len(parts) >= 2:
                 try:
                     payload = json.loads(base64.urlsafe_b64decode(parts[1] + "===").decode("utf-8"))
-                    return payload.get("preferred_username") or payload.get("name") or "Noxaren"
+                    name = payload.get("preferred_username") or payload.get("name")
+                    if name:
+                        db_manager.redis_set_session(token, name)
+                        return name
                 except Exception:
                     pass
         # Fallback to last active user in users.json or Noxaren
@@ -444,6 +423,7 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                 # Initialize dedicated starter farm
                 create_starter_farm(username, new_identity, new_player_id)
                 jwt_token = create_jwt_token(username, new_identity)
+                db_manager.redis_set_session(jwt_token, username)
 
                 self.log_message(f"🎉 [REGISTER] Yeni oyuncu kaydedildi: {username} (ID: {new_player_id})")
                 self.send_json_response({
@@ -485,6 +465,7 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
 
                 identity = user_record.get("identity", "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9")
                 jwt_token = create_jwt_token(user_record["username"], identity)
+                db_manager.redis_set_session(jwt_token, user_record["username"])
 
                 self.log_message(f"🔑 [LOGIN] Giriş başarılı: {user_record['username']}")
                 self.send_json_response({
@@ -716,6 +697,7 @@ class ThreadingHTTPServer(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
 
 def run():
+    db_manager.init_db()
     server_address = ("0.0.0.0", PORT)
     httpd = ThreadingHTTPServer(server_address, StandalonePrivateServerHandler)
     sys.stdout.write("=" * 65 + "\n")
