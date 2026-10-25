@@ -11,14 +11,9 @@ services:
       - PORT=${PORT:-5555}
       - DOMAIN=${DOMAIN:-farmer.gamehost.dev}
       - DOCKER_CONTAINER=1
-    volumes:
-      - addressables_cache:/app/game/Addressables
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.farmer.rule=Host(`${DOMAIN:-farmer.gamehost.dev}`)"
       - "traefik.http.routers.farmer.entrypoints=websecure"
       - "traefik.http.routers.farmer.tls.certresolver=letsencrypt"
       - "traefik.http.services.farmer.loadbalancer.server.port=${PORT:-5555}"
-
-volumes:
-  addressables_cache:

@@ -59,8 +59,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
         self.proxy_request('POST')
 
     def do_GET(self):
-        # Normalize /root/Addressables/ to /Addressables/
-        if self.path.startswith('/root/Addressables/'):
+        # Normalize /root/Addressables/ or /game/root/Addressables/ to /Addressables/
+        if '/root/Addressables/' in self.path:
             self.path = self.path.replace('/root/Addressables/', '/Addressables/')
 
         if self.path.startswith('/telemetry/whoami'):
@@ -129,7 +129,12 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             self.send_header(k, v)
                 self.send_header('Content-Length', str(len(resp_body)))
                 self.end_headers()
-                self.wfile.write(resp_body)
+                try:
+                    self.wfile.write(resp_body)
+                except (BrokenPipeError, ConnectionResetError):
+                    return
+        except (BrokenPipeError, ConnectionResetError):
+            return
         except urllib.error.HTTPError as e:
             err_body = e.read()
             self.send_response(e.code)
@@ -144,9 +149,15 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         self.send_header(k, v)
             self.send_header('Content-Length', str(len(err_body)))
             self.end_headers()
-            self.wfile.write(err_body)
+            try:
+                self.wfile.write(err_body)
+            except (BrokenPipeError, ConnectionResetError):
+                return
         except Exception as e:
-            self.send_error(502, f"Proxy error: {e}")
+            try:
+                self.send_error(502, f"Proxy error: {e}")
+            except (BrokenPipeError, ConnectionResetError):
+                return
 
     def fetch_remote_file(self, clean_rel, local_path):
         """Auto-download missing asset bundles or files from farmerreborn.de."""
@@ -213,6 +224,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
 
     def send_head(self):
         clean_path = self.path.split('?')[0]
+        if '/root/Addressables/' in clean_path:
+            clean_path = clean_path.replace('/root/Addressables/', '/Addressables/')
 
         # Handle root or /game paths to index.html
         if clean_path in ['/', '/game', '/game/']:
@@ -330,8 +343,63 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+def clean_corrupted_cache():
+    """Inspect Addressables directory and delete any corrupted/HTML-saved files."""
+    addr_dir = os.path.join(GAME_DIR, 'Addressables')
+    if not os.path.exists(addr_dir):
+        return
+
+    for root, _, files in os.walk(addr_dir):
+        for fname in files:
+            fpath = os.path.join(root, fname)
+            try:
+                sz = os.path.getsize(fpath)
+                # Any HTML error page saved as asset
+                if sz < 10000:
+                    with open(fpath, 'rb') as f:
+                        header = f.read(100).lower()
+                        if b'<!doctype' in header or b'<html' in header or b'404 not found' in header:
+                            print(f"🗑️ Bozuk/HTML önbellek dosyası temizlendi: {fname}")
+                            os.remove(fpath)
+            except Exception as e:
+                print(f"Uyarı (önbellek kontrolü): {e}")
+
+    # Ensure catalog_20261020102358.bin exists and is valid
+    cat_bin = os.path.join(addr_dir, 'catalog_20261020102358.bin')
+    cat_hash = os.path.join(addr_dir, 'catalog_20261020102358.hash')
+    if not os.path.exists(cat_bin) or os.path.getsize(cat_bin) < 50000:
+        print("⬇️ ContentCatalog eksik veya bozuk, uzak sunucudan indiriliyor...")
+        try:
+            req = urllib.request.Request(
+                f"{REMOTE_HOST}/game/Addressables/catalog_20261020102358.bin",
+                headers={'User-Agent': 'Mozilla/5.0'}
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = resp.read()
+                if len(data) > 50000 and not (b'<!doctype' in data[:50].lower()):
+                    with open(cat_bin, 'wb') as f:
+                        f.write(data)
+                    print(f"✓ ContentCatalog başarıyla indirildi ({len(data)} bayt)")
+        except Exception as e:
+            print(f"ContentCatalog indirilemedi: {e}")
+
+    if not os.path.exists(cat_hash) or os.path.getsize(cat_hash) != 32:
+        try:
+            req = urllib.request.Request(
+                f"{REMOTE_HOST}/game/Addressables/catalog_20261020102358.hash",
+                headers={'User-Agent': 'Mozilla/5.0'}
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = resp.read()
+                if len(data) == 32:
+                    with open(cat_hash, 'wb') as f:
+                        f.write(data)
+        except Exception:
+            pass
+
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
+    clean_corrupted_cache()
     
     url = f"http://localhost:{port}/game/"
     print("=" * 60)
