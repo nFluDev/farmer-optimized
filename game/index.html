@@ -41,9 +41,9 @@
       HTMLCanvasElement.prototype.getContext = function(type, attributes) {
         if (type === 'webgl2' || type === 'webgl') {
           attributes = attributes || {};
-          attributes.powerPreference = 'high-performance';
-          attributes.desynchronized = false; // Prevents Chrome macOS ANGLE pipeline stutter
-          attributes.preserveDrawingBuffer = false;
+          if (!attributes.powerPreference) {
+            attributes.powerPreference = 'high-performance';
+          }
         }
         return origGetContext.call(this, type, attributes);
       };
@@ -848,8 +848,8 @@
         <div class="hud-group">
           <span id="ping-badge" class="hud-badge" title="Gecikme & AFK Koruyucu Aktif">⚡ --ms</span>
           <span id="fps-counter" class="hud-badge" title="Kare Hızı">-- FPS</span>
-          <span id="dragStatusBadge" class="hud-badge interactive active-mode" title="Sürükle-İşle Modu: Sol tık basılı tutup sürükleyerek tarlaları işle (Kısayol: Ctrl+H)">
-            ⚡ Sürükle: AÇIK
+          <span id="dragStatusBadge" class="hud-badge interactive" title="Sürükle-İşle Modu: Sol tık basılı tutup sürükleyerek tarlaları işle (Kısayol: Ctrl+H)">
+            ⚡ Sürükle: KAPALI
           </span>
           <button id="stopQueueHudBtn" class="hud-btn" style="background: rgba(185, 42, 42, 0.85); border-color: rgba(255, 95, 95, 0.7); font-weight: 800;" title="Karakteri Durdur / Kuyruğu İptal Et (Kısayol: ESC veya Ctrl+Sol Tık)">
             🛑 Durdur
@@ -910,7 +910,7 @@
           <div class="settings-section-title">🌾 Oynanış & Tarla Asistanı</div>
           <div class="settings-row">
             <span>Sürükle-İşle Grid Modu (Sol tıkla sürükleyerek sür/gübrele/sula/ek/hasat et):</span>
-            <button class="btn-action active" id="settingDragToggle">AÇIK</button>
+            <button class="btn-action" id="settingDragToggle">KAPALI</button>
           </div>
           <div class="settings-row">
             <span>Kamera Zum Kontrolleri:</span>
@@ -1090,11 +1090,11 @@
 
     ['mousedown', 'pointerdown'].forEach(type => {
       document.addEventListener(type, (e) => {
-        const isInput = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable;
+        const isInput = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable);
         if (isInput) {
           e.target.focus();
         }
-      }, true);
+      }, { passive: true });
     });
 
     // Prevent clicks inside modals from dispatching canvas events
@@ -1243,7 +1243,7 @@
     // ========================================================
     // 4. SÜRÜKLE-İŞLE & GRID FIRING (BASILI TUTUP SÜR, GÜBRELE, EK, HASAT ET)
     // ========================================================
-    let gridDragActive = true;
+    let gridDragActive = false;
     let isLeftMouseDown = false;
     let isPanningCamera = false;
     let isSpaceDown = false;
@@ -1261,7 +1261,7 @@
       settingDragToggle.classList.toggle('active', gridDragActive);
       settingDragToggle.textContent = gridDragActive ? 'AÇIK' : 'KAPALI';
       showToast(gridDragActive 
-        ? 'Sürükle-İşle Aktif! (Sol tık basılı tutup sürükleyerek tarlaları işle. Gezinmek için Sağ Tıkla sürükle)'
+        ? '⚡ Sürükle-İşle Aktif! (Sol tık basılı tutup sürükleyerek tarlaları işle)'
         : 'Standart Tıklama Moduna Dönüldü');
     }
     dragStatusBadge.addEventListener('click', toggleDragAssist);
@@ -1288,12 +1288,10 @@
     }
 
     function dispatchDiscreteTileClick(x, y) {
-      canvas.dispatchEvent(makeMouseEvent('mousemove', x, y, 0, 0));
+      if (!canvas) return;
+      // Dispatch discrete tile click directly without setTimeout chains
       canvas.dispatchEvent(makeMouseEvent('mousedown', x, y, 0, 1));
-      setTimeout(() => {
-        canvas.dispatchEvent(makeMouseEvent('mouseup', x, y, 0, 0));
-        canvas.dispatchEvent(makeMouseEvent('click', x, y, 0, 0));
-      }, 16);
+      canvas.dispatchEvent(makeMouseEvent('mouseup', x, y, 0, 0));
     }
 
     window.addEventListener('keydown', (e) => {
@@ -1316,36 +1314,47 @@
         return;
       }
 
-      // Track left mouse button for drag assist (never block native clicks!)
-      if (e.button === 0) {
+      // Track left mouse button for drag assist ONLY if active
+      if (e.button === 0 && gridDragActive) {
         isLeftMouseDown = true;
         lastClickX = e.clientX;
         lastClickY = e.clientY;
         lastClickTime = performance.now();
       }
       // Note: Left clicks, right clicks, and middle clicks pass directly to Unity!
-    }, true);
+    });
 
+    let isStoppingQueue = false;
     function stopActionQueueSafely() {
-      isLeftMouseDown = false;
+      if (isStoppingQueue) return;
+      isStoppingQueue = true;
 
-      // 1. Dispatch Escape key to canvas and window to cancel current tool & action queue
-      const opts = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
-      canvas.dispatchEvent(new KeyboardEvent('keydown', opts));
-      window.dispatchEvent(new KeyboardEvent('keydown', opts));
-      setTimeout(() => {
-        canvas.dispatchEvent(new KeyboardEvent('keyup', opts));
-        window.dispatchEvent(new KeyboardEvent('keyup', opts));
-      }, 35);
+      try {
+        isLeftMouseDown = false;
 
-      // 2. Invoke Unity CancelActionQueue safely via SendMessage if available
-      if (window.MyGameInstance && typeof window.MyGameInstance.SendMessage === 'function') {
-        try { window.MyGameInstance.SendMessage('CONTROLLER_FarmManager', 'InvokeCancelActionQueue'); } catch(e) {}
-        try { window.MyGameInstance.SendMessage('FarmManager', 'CancelActionQueue'); } catch(e) {}
-        try { window.MyGameInstance.SendMessage('CONTROLLER_FarmManager', 'CancelActionQueue'); } catch(e) {}
+        // 1. Dispatch Escape key to canvas only (Unity listens on canvas), never to window to avoid recursion
+        const opts = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
+        opts.__synthetic = true;
+        if (canvas) {
+          canvas.dispatchEvent(new KeyboardEvent('keydown', opts));
+          setTimeout(() => {
+            canvas.dispatchEvent(new KeyboardEvent('keyup', opts));
+          }, 35);
+        }
+
+        // 2. Invoke Unity CancelActionQueue safely via SendMessage if available
+        if (window.MyGameInstance && typeof window.MyGameInstance.SendMessage === 'function') {
+          try { window.MyGameInstance.SendMessage('CONTROLLER_FarmManager', 'InvokeCancelActionQueue'); } catch(e) {}
+          try { window.MyGameInstance.SendMessage('FarmManager', 'CancelActionQueue'); } catch(e) {}
+          try { window.MyGameInstance.SendMessage('CONTROLLER_FarmManager', 'CancelActionQueue'); } catch(e) {}
+        }
+
+        showToast('🛑 Kuyruk Durduruldu & Eylem İptal Edildi');
+      } finally {
+        setTimeout(() => {
+          isStoppingQueue = false;
+        }, 120);
       }
-
-      showToast('🛑 Kuyruk Durduruldu & Eylem İptal Edildi');
     }
 
     const stopQueueHudBtn = document.getElementById('stopQueueHudBtn');
@@ -1357,27 +1366,25 @@
     }
 
     window.addEventListener('mousemove', (e) => {
-      if (e.__synthetic) return;
+      if (!gridDragActive || !isLeftMouseDown || e.__synthetic) return;
 
-      if (isLeftMouseDown && gridDragActive) {
-        const dist = Math.hypot(e.clientX - lastClickX, e.clientY - lastClickY);
-        // Only trigger multi-tile assist when actively dragging across tiles
-        if (dist >= 20) {
-          const now = performance.now();
-          if (now - lastClickTime >= 35) {
-            lastClickX = e.clientX;
-            lastClickY = e.clientY;
-            lastClickTime = now;
-            dispatchDiscreteTileClick(e.clientX, e.clientY);
-          }
+      const dist = Math.hypot(e.clientX - lastClickX, e.clientY - lastClickY);
+      // Only trigger multi-tile assist when actively dragging across tile thresholds
+      if (dist >= 60) {
+        const now = performance.now();
+        if (now - lastClickTime >= 150) {
+          lastClickX = e.clientX;
+          lastClickY = e.clientY;
+          lastClickTime = now;
+          dispatchDiscreteTileClick(e.clientX, e.clientY);
         }
       }
-    }, true);
+    }, { passive: true });
 
     window.addEventListener('mouseup', (e) => {
       if (e.__synthetic) return;
       isLeftMouseDown = false;
-    }, true);
+    }, { passive: true });
 
     window.addEventListener('blur', () => {
       isLeftMouseDown = false;
@@ -2039,6 +2046,8 @@
     // 12. SAFE HOTKEYS: REQUIRES CTRL / CMD (NO CHAT CONFLICTS!)
     // ========================================================
     window.addEventListener('keydown', (e) => {
+      if (e.__synthetic || e.isTrusted === false) return;
+
       const isInput = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable;
       if (e.key === 'Escape') {
         const anyModalOpen = settingsModal.classList.contains('active') ||
