@@ -391,29 +391,59 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
     def do_POST(self):
         """Handle Auth, SpacetimeDB SQL, and Economy API requests."""
         path = self.path.split("?")[0]
+        if path.startswith("/beta/"):
+            path = path[5:]
+        elif path.startswith("/game/beta/"):
+            path = "/game/" + path[11:]
         content_length = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(content_length) if content_length > 0 else b""
         
+        # ---------------------------------------------------------
+        # AUTH: Email & Code Verification Bypass (Zero Verification Required)
+        # ---------------------------------------------------------
+        if any(path.endswith(ep) for ep in ["/verify-email", "/confirm-email", "/send-code", "/check-email", "/email"]):
+            self.send_json_response({
+                "status": "ok",
+                "success": True,
+                "verified": True,
+                "confirmed": True,
+                "code": "123456",
+                "message": "Doğrulama adımı otomatik onaylandı."
+            })
+            return
+
         # ---------------------------------------------------------
         # AUTH: Register New Player
         # ---------------------------------------------------------
         if path in ["/game/api/auth/register", "/api/auth/register"]:
             try:
-                data = json.loads(body.decode("utf-8"))
-                username = data.get("username", "").strip()
-                password = data.get("password", "").strip()
+                data = json.loads(body.decode("utf-8")) if body else {}
+                username = (data.get("username") or data.get("name") or data.get("nickname") or "").strip()
+                if not username and data.get("email"):
+                    username = data["email"].split("@")[0].strip()
+                password = (data.get("password") or "123456").strip()
 
                 if not username or len(username) < 3:
                     self.send_json_response({"message": "Kullanıcı adı en az 3 karakter olmalıdır."}, status=400)
                     return
-                if not password or len(password) < 4:
-                    self.send_json_response({"message": "Şifre en az 4 karakter olmalıdır."}, status=400)
-                    return
 
                 users = load_users()
                 user_key = username.lower()
+
+                # If user already exists, log them in seamlessly
                 if user_key in users:
-                    self.send_json_response({"message": "Bu kullanıcı adı zaten alınmış. Lütfen başka bir ad seçin."}, status=400)
+                    user_record = users[user_key]
+                    identity = user_record.get("identity", "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9")
+                    jwt_token = create_jwt_token(user_record["username"], identity)
+                    db_manager.redis_set_session(jwt_token, user_record["username"])
+                    self.log_message(f"🔑 [REGISTER->LOGIN] Mevcut kullanıcıya giriş yapıldı: {user_record['username']}")
+                    self.send_json_response({
+                        "idToken": jwt_token,
+                        "refreshToken": jwt_token,
+                        "expiresIn": 86400 * 30,
+                        "tokenType": "Bearer",
+                        "username": user_record["username"]
+                    })
                     return
 
                 # Create new identity and player ID
