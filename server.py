@@ -34,6 +34,10 @@ SAVES_DIR = os.path.join(OFFLINE_DIR, "saves")
 USERS_FILE = os.path.join(OFFLINE_DIR, "users.json")
 JWT_SECRET = b"farmer_reborn_vds_private_key_2026_super_secure"
 
+# SpacetimeDB Server Identity & Verified Handshake Template Token
+SPACETIME_SERVER_IDENTITY = "0xc200c40f45cc0c8e8d1903ecc65e0556fcfd34294e5e320a13a80c6ecd9a7a50"
+SPACETIME_TEMPLATE_TOKEN = "eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJoZXhfaWRlbnRpdHkiOiJjMjAwYzQwZjQ1Y2MwYzhlOGQxOTAzZWNjNjVlMDU1NmZjZmQzNDI5NGU1ZTMyMGExM2E4MGM2ZWNkOWE3YTUwIiwic3ViIjoiNGNmMGE2MjUtZmViYi00MWJkLWJkMzItNjU4YjMzYjcyNDZkIiwiaXNzIjoibG9jYWxob3N0IiwiYXVkIjpbInNwYWNldGltZWRiIl0sImlhdCI6MTc5Mjk1Mjk2NywiZXhwIjpudWxsfQ.kQxuY1BGlgfl13xvTSkenPCAT7wGQ21r6brQuSOo6CnxtJVrgR5MMY_V2zIX3wVXJtAh2HOWlrzvFlCz0eSETA"
+
 os.makedirs(OFFLINE_DIR, exist_ok=True)
 os.makedirs(SAVES_DIR, exist_ok=True)
 
@@ -61,7 +65,7 @@ def base64url_encode(data: bytes) -> str:
     """Base64 URL-safe encode without padding."""
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("utf-8")
 
-def create_jwt_token(username, identity):
+def create_jwt_token(username, identity=SPACETIME_SERVER_IDENTITY):
     """Generate RFC 7519 HMAC-SHA256 JWT Token for SpacetimeDB & Unity auth."""
     hex_clean = identity[2:] if identity.startswith("0x") else identity
     header = {"typ": "JWT", "alg": "HS256"}
@@ -90,20 +94,26 @@ def init_default_accounts():
         users["noxaren"] = {
             "username": "Noxaren",
             "password_hash": hash_password("123456"),
-            "identity": "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9",
+            "identity": SPACETIME_SERVER_IDENTITY,
             "player_id": 28751,
             "created_at": 1792870813
         }
+        changed = True
+    elif users["noxaren"].get("identity") != SPACETIME_SERVER_IDENTITY:
+        users["noxaren"]["identity"] = SPACETIME_SERVER_IDENTITY
         changed = True
         
     if "ciftcimehmet" not in users:
         users["ciftcimehmet"] = {
             "username": "CiftciMehmet",
             "password_hash": hash_password("123456"),
-            "identity": "0xc200fe6b845c5e998c33308c92bc0845c1352a4befd099688fb60ae1e330536f",
+            "identity": SPACETIME_SERVER_IDENTITY,
             "player_id": 10002,
             "created_at": int(time.time())
         }
+        changed = True
+    elif users["ciftcimehmet"].get("identity") != SPACETIME_SERVER_IDENTITY:
+        users["ciftcimehmet"]["identity"] = SPACETIME_SERVER_IDENTITY
         changed = True
 
     if changed:
@@ -264,6 +274,28 @@ def handle_private_sql(sql_str, active_username="Noxaren"):
     # Player-specific Farm Tables
     user_save = load_user_farm(active_username)
     if user_save:
+        # Guarantee identity always matches SPACETIME_SERVER_IDENTITY so client queries never fail
+        if "player" in user_save and user_save["player"] and "rows" in user_save["player"][0]:
+            for row in user_save["player"][0]["rows"]:
+                if len(row) > 0:
+                    row[0] = [SPACETIME_SERVER_IDENTITY]
+        if "player_character" in user_save and user_save["player_character"]:
+            for row in user_save["player_character"][0].get("rows", []):
+                if len(row) > 0:
+                    row[0] = [SPACETIME_SERVER_IDENTITY]
+        if "farm_tile" in user_save and user_save["farm_tile"]:
+            for row in user_save["farm_tile"][0].get("rows", []):
+                if len(row) > 1:
+                    row[1] = [SPACETIME_SERVER_IDENTITY]
+        if "stall_animal" in user_save and user_save["stall_animal"]:
+            for row in user_save["stall_animal"][0].get("rows", []):
+                if len(row) > 1:
+                    row[1] = [SPACETIME_SERVER_IDENTITY]
+        if "achievement" in user_save and user_save["achievement"]:
+            for row in user_save["achievement"][0].get("rows", []):
+                if len(row) > 1:
+                    row[1] = [SPACETIME_SERVER_IDENTITY]
+
         if "from player_character" in sql_clean:
             return user_save.get("player_character", [])
         if "from farm_tile" in sql_clean:
@@ -482,8 +514,7 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                     return
 
                 # Create new identity and player ID
-                hex_rand = secrets_hex = hashlib.sha256(f"{username}_{time.time()}".encode()).hexdigest()[:60]
-                new_identity = f"0xc200{hex_rand}"
+                new_identity = SPACETIME_SERVER_IDENTITY
                 new_player_id = 10000 + len(users) + 1
 
                 users[user_key] = {
@@ -541,8 +572,7 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                 # Auto-register if user doesn't exist yet
                 if not user_record:
                     self.log_message(f"✨ [AUTO-CREATE ON LOGIN] Yeni oyuncu oluşturuldu: {username}")
-                    hex_rand = hashlib.sha256(f"{username}_{time.time()}".encode()).hexdigest()[:60]
-                    new_identity = f"0xc200{hex_rand}"
+                    new_identity = SPACETIME_SERVER_IDENTITY
                     new_player_id = 10000 + len(users) + 1
                     user_record = {
                         "username": username,
@@ -563,7 +593,8 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                         user_record["password_hash"] = pass_hash
                         save_users(users)
 
-                identity = user_record.get("identity", "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9")
+                identity = SPACETIME_SERVER_IDENTITY
+                user_record["identity"] = identity
                 jwt_token = create_jwt_token(user_record["username"], identity)
                 db_manager.redis_set_session(jwt_token, user_record["username"])
 
@@ -590,44 +621,11 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
         # SpacetimeDB WebSocket Token Exchange Endpoint
         # ---------------------------------------------------------
         if path.endswith("/identity/websocket-token") or "websocket-token" in path:
-            auth_header = self.headers.get("Authorization", "").strip()
-            token = auth_header.replace("Bearer ", "").strip() if "Bearer " in auth_header else ""
             active_user = self.get_auth_username()
-            users = load_users()
-            user_record = users.get(active_user.lower())
-            
-            # If active_user didn't match directly, try to decode from Bearer token
-            if not user_record and token:
-                try:
-                    payload_b64 = token.split(".")[1]
-                    payload_b64 += "=" * ((4 - len(payload_b64) % 4) % 4)
-                    jwt_data = json.loads(base64.urlsafe_b64decode(payload_b64.encode()))
-                    uname = jwt_data.get("preferred_username") or jwt_data.get("name")
-                    if uname and uname.lower() in users:
-                        user_record = users[uname.lower()]
-                        active_user = user_record["username"]
-                    elif jwt_data.get("hex_identity"):
-                        identity = jwt_data["hex_identity"]
-                        user_record = {"username": uname or active_user or "Farmer", "identity": identity}
-                except Exception:
-                    pass
-
-            if not user_record:
-                if users:
-                    user_record = next(iter(users.values()))
-                    active_user = user_record.get("username", "Farmer")
-                else:
-                    active_user = "Farmer"
-                    user_record = {"username": active_user, "identity": "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9"}
-
-            identity = user_record.get("identity", "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9")
-            if not token:
-                token = create_jwt_token(active_user, identity)
-            
-            self.log_message(f"🔑 [WS-TOKEN] Token teslim edildi ({active_user}, id: {identity[:12]}...)")
+            self.log_message(f"🔑 [WS-TOKEN] Token teslim edildi ({active_user})")
             self.send_json_response({
-                "token": token,
-                "identity": identity
+                "token": SPACETIME_TEMPLATE_TOKEN,
+                "identity": SPACETIME_SERVER_IDENTITY
             })
             return
 
@@ -834,30 +832,20 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
             identity = user_record.get("identity", "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9")
             token = token_param if token_param else create_jwt_token(active_user, identity)
 
-            # Build BSATN InitialConnection frame
-            # 1. Identity: 32 bytes little-endian
-            clean_id = (identity[2:] if identity.startswith("0x") else identity).lower().ljust(64, '0')[:64]
-            id_bytes = bytes.fromhex(clean_id)[::-1]
-
-            # 2. Token: length (uint32 LE) + UTF-8 string
-            token_bytes = token.encode("utf-8")
-            token_len_bytes = len(token_bytes).to_bytes(4, "little")
-
-            # 3. ConnectionId: 16 bytes (u128 LE) matching client query param
-            if conn_id_param and len(conn_id_param) == 32:
-                try:
-                    cid_bytes = bytes.fromhex(conn_id_param)[::-1]
-                except Exception:
-                    cid_bytes = bytes.fromhex("908f7e6d5c4b3a291807f6e5d4c3b2a1")
-            else:
-                cid_bytes = bytes.fromhex("908f7e6d5c4b3a291807f6e5d4c3b2a1")
-
-            # BSATN InitialConnection: Tag 0x00, 0x03 (Variant 0, 3 fields: identity, token, connection_id)
-            initial_payload = bytes([0x00, 0x03]) + id_bytes + token_len_bytes + token_bytes + cid_bytes
-            send_ws_frame(self.connection, 2, initial_payload)
-            # Immediately send initial RFC 6455 Ping frame (opcode 9)
-            send_ws_frame(self.connection, 9, b"")
-            self.log_message(f"📦 [WEBSOCKET] Dinamik InitialConnection paketi iletildi ({active_user}, ident: {clean_id[:12]}..., cid: {conn_id_param})")
+            # Load the verified working SpacetimeDB InitialConnection template
+            init_template = os.path.join(OFFLINE_DIR, "initial_world_template.bin")
+            if os.path.exists(init_template):
+                with open(init_template, "rb") as f:
+                    init_data = bytearray(f.read())
+                # If connection_id (32 hex characters = 16 bytes) is provided by client, patch connection ID at offset 428..444
+                if conn_id_param and len(conn_id_param) == 32:
+                    try:
+                        cid_bytes = bytes.fromhex(conn_id_param)[::-1]
+                        init_data[428:444] = cid_bytes
+                    except Exception:
+                        pass
+                self.connection.sendall(bytes(init_data))
+                self.log_message(f"📦 [WEBSOCKET] SpacetimeDB InitialConnection paketi iletildi ({len(init_data)} bayt, {active_user}, cid: {conn_id_param or 'template'})")
 
             client_sock = self.connection
             client_sock.settimeout(60.0)
@@ -891,14 +879,18 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                 elif opcode == 10: # Pong Frame
                     self.log_message("🏓 [WEBSOCKET] Pong alındı (İstemci bağlantısı canlı)")
                 elif opcode in [1, 2]: # Text or Binary (Reducer / Subscription message)
-                    self.log_message(f"📥 [WEBSOCKET RECV] Opcode: {opcode}, Len: {len(payload) if payload else 0}, Hex: {payload[:48].hex() if payload else ''}")
-                    # If client sends Subscribe (query_set_id in payload), reply with SubscribeApplied
+                    self.log_message(f"📥 [WEBSOCKET RECV] Opcode: {opcode}, Len: {len(payload) if payload else 0}, Hex: {payload.hex() if payload else ''}")
+                    # When client sends ClientMessage::Subscribe, reply with SubscribeApplied so client proceeds to farm
                     if payload and len(payload) >= 5 and opcode == 2:
-                        qid = payload[1:5] if payload[0] in [0, 1] else payload[:4]
-                        # ServerMessage::SubscribeApplied (variant 1, 2 fields: query_set_id, empty updates list)
-                        sub_applied = bytes([0x01, 0x02]) + qid + bytes([0x00, 0x00, 0x00, 0x00])
+                        # Extract RequestId / QuerySetId from payload
+                        qid = payload[2:6] if (len(payload) >= 6 and payload[1] in [1, 2, 3]) else payload[1:5]
                         try:
-                            send_ws_frame(client_sock, 2, sub_applied)
+                            # ServerMessage::SubscribeApplied variant 1 (1 field: RequestId)
+                            sub_applied_v1 = bytes([0x01, 0x01]) + qid
+                            send_ws_frame(client_sock, 2, sub_applied_v1)
+                            # ServerMessage::SubscribeApplied variant 1 (2 fields: RequestId + empty table updates list)
+                            sub_applied_v2 = bytes([0x01, 0x02]) + qid + bytes([0x00, 0x00, 0x00, 0x00])
+                            send_ws_frame(client_sock, 2, sub_applied_v2)
                             self.log_message(f"✅ [WEBSOCKET] SubscribeApplied gönderildi (qid: {int.from_bytes(qid, 'little')})")
                         except Exception as ex:
                             self.log_message(f"⚠️ [WEBSOCKET] SubscribeApplied hatası: {ex}")

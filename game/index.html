@@ -1066,10 +1066,11 @@
             <button class="btn-action" id="btnWheelRates" style="background:linear-gradient(180deg, #ffd700, #ff9900); color:#3d2200; font-weight:bold;">🎡 5x Oranları İncele</button>
           </div>
           <div class="settings-row">
-            <span>Test İçin Altın & Para Ekle:</span>
+            <span>Test İçin Altın, Para & XP Ekle:</span>
             <div style="display:flex; gap:6px;">
               <button class="btn-action" id="btnAddTestGold" style="background:linear-gradient(180deg, #f59e0b, #d97706); color:#fff; font-weight:bold;">💰 Test: +5.000 Altın</button>
               <button class="btn-action" id="btnAddTestMoney" style="background:linear-gradient(180deg, #10b981, #047857); color:#fff; font-weight:bold;">💵 Test: +25.000 Para</button>
+              <button class="btn-action" id="btnAddTestXP" style="background:linear-gradient(180deg, #3b82f6, #1d4ed8); color:#fff; font-weight:bold;">⭐ Test: +1.000 XP</button>
             </div>
           </div>
           <div class="settings-row">
@@ -2726,8 +2727,10 @@
     const quickMoneyBtn = document.getElementById('quickMoneyBtn');
     const quickXpBtn = document.getElementById('quickXpBtn');
     const btnAddTestMoney = document.getElementById('btnAddTestMoney');
+    const btnAddTestXP = document.getElementById('btnAddTestXP');
     if (btnAddTestGold) btnAddTestGold.addEventListener('click', () => addTestGold(5000));
     if (btnAddTestMoney) btnAddTestMoney.addEventListener('click', () => addTestMoney(25000));
+    if (btnAddTestXP) btnAddTestXP.addEventListener('click', () => addTestXp(1000));
     if (quickGoldBtn) quickGoldBtn.addEventListener('click', () => addTestGold(5000));
     if (quickMoneyBtn) quickMoneyBtn.addEventListener('click', () => addTestMoney(25000));
     if (quickXpBtn) quickXpBtn.addEventListener('click', () => addTestXp(1000));
