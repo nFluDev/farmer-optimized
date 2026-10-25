@@ -112,16 +112,33 @@
             this.addEventListener('message', (event) => {
               if (event.data instanceof ArrayBuffer) {
                 const u8 = new Uint8Array(event.data);
-                const hex = Array.from(u8.slice(0, 32)).map(b => b.toString(16).padStart(2, '0')).join(' ');
-                console.log(`🌾 [WS RECV BINARY] ${u8.length} bayt: [${hex}${u8.length > 32 ? '...' : ''}]`);
+                const hex = Array.from(u8.slice(0, 48)).map(b => b.toString(16).padStart(2, '0')).join(' ');
+                let ascii = '';
+                for (let i = 0; i < Math.min(u8.length, 48); i++) {
+                  const c = u8[i];
+                  ascii += (c >= 32 && c <= 126) ? String.fromCharCode(c) : '.';
+                }
+                console.log(`🌾 [WS RECV BINARY] ${u8.length} bayt: [${hex}] | "${ascii}"`);
               }
             });
             const origSend = this.send.bind(this);
             this.send = (data) => {
               if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
-                const u8 = new Uint8Array(data.buffer || data);
-                const hex = Array.from(u8.slice(0, 32)).map(b => b.toString(16).padStart(2, '0')).join(' ');
-                console.log(`🌾 [WS SEND BINARY] ${u8.length} bayt: [${hex}${u8.length > 32 ? '...' : ''}]`);
+                let u8;
+                if (data instanceof ArrayBuffer) {
+                  u8 = new Uint8Array(data);
+                } else if (ArrayBuffer.isView(data)) {
+                  u8 = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+                } else {
+                  u8 = new Uint8Array(0);
+                }
+                const hex = Array.from(u8.slice(0, 48)).map(b => b.toString(16).padStart(2, '0')).join(' ');
+                let ascii = '';
+                for (let i = 0; i < Math.min(u8.length, 48); i++) {
+                  const c = u8[i];
+                  ascii += (c >= 32 && c <= 126) ? String.fromCharCode(c) : '.';
+                }
+                console.log(`🌾 [WS SEND BINARY] ${u8.length} bayt: [${hex}] | "${ascii}"`);
               }
               return origSend(data);
             };

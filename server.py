@@ -23,8 +23,13 @@ import hmac
 import uuid
 import re
 import copy
+import collections
+import struct
 from urllib.parse import urlparse, parse_qs
 import db_manager
+
+# Global in-memory log buffer for /api/offline/logs
+LOG_BUFFER = collections.deque(maxlen=300)
 
 PORT = int(os.environ.get('PORT', 5555))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -308,6 +313,100 @@ def handle_private_sql(sql_str, active_username="Noxaren"):
     return [{"schema": {"elements": []}, "rows": [], "total_duration_micros": 50, "stats": {"rows_inserted": 0, "rows_deleted": 0, "rows_updated": 0}}]
 
 # ==============================================================================
+# 3.1 BSATN ROW SERIALIZER FOR SPACETIMEDB V2
+# ==============================================================================
+
+def serialize_player_row(identity_hex, player_id, nickname, money, gold, xp, level, rank=1, farm_size=20, bg_id=1):
+    """Serialize a player row into SpacetimeDB v2 BSATN binary format."""
+    clean_id = (identity_hex[2:] if identity_hex.startswith("0x") else identity_hex).lower().ljust(64, '0')[:64]
+    id_bytes = bytes.fromhex(clean_id)[::-1]
+    
+    nick_bytes = nickname.encode("utf-8")
+    nick_len = len(nick_bytes)
+    now_micros = int(time.time() * 1_000_000)
+    
+    row = bytearray()
+    row.extend(id_bytes)                     # 32 bytes Identity (LE)
+    row.extend(struct.pack("<Q", player_id)) # 8 bytes U64
+    row.extend(struct.pack("<I", nick_len))  # 4 bytes String length
+    row.extend(nick_bytes)                   # String UTF-8 bytes
+    row.extend(struct.pack("<q", money))     # 8 bytes I64
+    row.extend(struct.pack("<q", gold))      # 8 bytes I64
+    row.extend(struct.pack("<q", xp))        # 8 bytes I64
+    row.extend(struct.pack("<I", level))     # 4 bytes U32
+    row.extend(struct.pack("<B", 0))         # 1 byte online (Bool)
+    row.extend(struct.pack("<B", rank))      # 1 byte rank (U8)
+    row.extend(struct.pack("<B", farm_size)) # 1 byte farm_size (U8)
+    row.extend(struct.pack("<B", bg_id))     # 1 byte background_id (U8)
+    row.extend(struct.pack("<?", False))     # 1 byte has_bought_gold (Bool)
+    row.extend(struct.pack("<?", True))      # 1 byte status_visible (Bool)
+    row.extend(struct.pack("<I", 0))         # 4 bytes friend_count (U32)
+    row.extend(struct.pack("<i", 0))         # 4 bytes gifts_sent (I32)
+    row.extend(struct.pack("<i", 0))         # 4 bytes gifts_received (I32)
+    row.extend(struct.pack("<B", 7))         # 1 byte language (U8, 7 = Turkish)
+    row.extend(struct.pack("<q", now_micros))# 8 bytes last_seen_at (I64)
+    row.extend(struct.pack("<q", now_micros))# 8 bytes created_at (I64)
+    row.extend(struct.pack("<?", True))      # 1 byte tutorial_done (Bool)
+    return bytes(row)
+
+def serialize_player_character_row(identity_hex):
+    """Serialize a default player_character row into SpacetimeDB v2 BSATN binary format."""
+    clean_id = (identity_hex[2:] if identity_hex.startswith("0x") else identity_hex).lower().ljust(64, '0')[:64]
+    id_bytes = bytes.fromhex(clean_id)[::-1]
+    
+    row = bytearray()
+    row.extend(id_bytes)                    # 32 bytes Identity (LE)
+    row.append(0)                           # gender_id: male (tag 0)
+    row.append(0)                           # gender_variant (U8)
+    row.extend(struct.pack("<H", 2000))     # skin_id (U16)
+    row.append(0)                           # skin_variant (U8)
+    row.extend(struct.pack("<H", 3000))     # hat_id (U16)
+    row.append(0)                           # hat_variant (U8)
+    row.extend(struct.pack("<H", 4000))     # hair_id (U16)
+    row.append(0)                           # hair_variant (U8)
+    row.extend(struct.pack("<H", 5000))     # tshirt_id (U16)
+    row.append(0)                           # tshirt_variant (U8)
+    row.extend(struct.pack("<H", 6000))     # pants_id (U16)
+    row.append(0)                           # pants_variant (U8)
+    row.extend(struct.pack("<H", 7000))     # shoe_id (U16)
+    row.append(0)                           # shoe_variant (U8)
+    return bytes(row)
+
+def build_subscribe_applied(req_id_bytes, qid_bytes, tables_data=None):
+    """Build exact SpacetimeDB v2 BSATN ServerMessage::SubscribeApplied frame."""
+    packet = bytearray([0x00, 0x01]) # envelope: 0x00 (uncompressed), tag: 0x01 (SubscribeApplied)
+    packet.extend(req_id_bytes)
+    packet.extend(qid_bytes)
+    
+    if not tables_data:
+        packet.extend(b"\x00\x00\x00\x00")
+        return bytes(packet)
+        
+    packet.extend(struct.pack("<I", len(tables_data))) # count of tables
+    for tbl_name, rows in tables_data:
+        tbl_bytes = tbl_name.encode("utf-8")
+        packet.extend(struct.pack("<I", len(tbl_bytes)))
+        packet.extend(tbl_bytes)
+        
+        # RowsData: RowSizeHint::RowOffsets (tag 0x01)
+        rows_data = bytearray()
+        offsets = []
+        cur_off = 0
+        for r in rows:
+            offsets.append(cur_off)
+            cur_off += len(r)
+            rows_data.extend(r)
+            
+        packet.append(0x01) # tag: RowOffsets
+        packet.extend(struct.pack("<I", len(offsets)))
+        for o in offsets:
+            packet.extend(struct.pack("<I", o))
+        packet.extend(struct.pack("<I", len(rows_data)))
+        packet.extend(rows_data)
+        
+    return bytes(packet)
+
+# ==============================================================================
 # 4. RFC 6455 WEBSOCKET ENGINE
 # ==============================================================================
 
@@ -389,7 +488,9 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
         return super().translate_path(clean)
 
     def log_message(self, fmt, *args):
-        sys.stdout.write(f"[{time.strftime('%H:%M:%S')}] {fmt % args}\n")
+        msg = f"[{time.strftime('%H:%M:%S')}] {fmt % args}"
+        LOG_BUFFER.append(msg)
+        sys.stdout.write(msg + "\n")
         sys.stdout.flush()
 
     def get_auth_username(self):
@@ -760,6 +861,13 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         # ---------------------------------------------------------
+        # Live Server Logs Query
+        # ---------------------------------------------------------
+        if path in ["/api/offline/logs", "/api/logs"]:
+            self.send_json_response({"logs": list(LOG_BUFFER)})
+            return
+
+        # ---------------------------------------------------------
         # Single-Player Save Query
         # ---------------------------------------------------------
         if path == "/api/offline/restore":
@@ -893,20 +1001,120 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                     self.log_message("🏓 [WEBSOCKET] Pong alındı (İstemci bağlantısı canlı)")
                 elif opcode in [1, 2]: # Text or Binary (Reducer / Subscription message)
                     self.log_message(f"📥 [WEBSOCKET RECV] Opcode: {opcode}, Len: {len(payload) if payload else 0}, Hex: {payload.hex() if payload else ''}")
-                    # When client sends ClientMessage::Subscribe, reply with SubscribeApplied so client proceeds to farm
-                    if payload and len(payload) >= 5 and opcode == 2:
+                    if payload and len(payload) >= 1 and opcode == 2:
                         try:
-                            # ClientMessage::Subscribe: tag 0x00
-                            # Fields: request_id (4 bytes LE), query_set_id (4 bytes LE), query_strings
-                            req_id = payload[1:5] if len(payload) >= 5 else b"\x01\x00\x00\x00"
-                            qid = payload[5:9] if len(payload) >= 9 else req_id
-                            # ServerMessage::SubscribeApplied variant 1:
-                            # [0x00 (envelope: uncompressed), 0x01 (tag: SubscribeApplied), req_id, qid, empty rows array (4 bytes 0x00)]
-                            sub_applied = bytes([0x00, 0x01]) + req_id + qid + bytes([0x00, 0x00, 0x00, 0x00])
-                            send_ws_frame(client_sock, 2, sub_applied)
-                            self.log_message(f"✅ [WEBSOCKET] SubscribeApplied iletildi (req_id: {int.from_bytes(req_id, 'little')}, qid: {int.from_bytes(qid, 'little')})")
+                            msg_tag = payload[0]
+                            # SpacetimeDB ClientMessage variants:
+                            # 0: Subscribe
+                            # 1: Unsubscribe
+                            # 2: OneOffQuery
+                            # 3: CallReducer
+                            # 4: CallProcedure
+                            if msg_tag == 0: # Subscribe
+                                req_id = payload[1:5] if len(payload) >= 5 else b"\x01\x00\x00\x00"
+                                qid = payload[5:9] if len(payload) >= 9 else req_id
+                                num_queries = int.from_bytes(payload[9:13], "little") if len(payload) >= 13 else 0
+                                pos = 13
+                                queries = []
+                                for _ in range(num_queries):
+                                    if pos + 4 <= len(payload):
+                                        qlen = int.from_bytes(payload[pos:pos+4], "little")
+                                        pos += 4
+                                        qstr = payload[pos:pos+qlen].decode("utf-8", errors="ignore")
+                                        pos += qlen
+                                        queries.append(qstr)
+                                self.log_message(f"📋 [WEBSOCKET SUB] qid={int.from_bytes(qid, 'little')}, req_id={int.from_bytes(req_id, 'little')}, queries={queries}")
+
+                                # Fetch user farm
+                                user_save = load_user_farm(active_user)
+                                if not user_save:
+                                    user_save = create_starter_farm(active_user, identity, 28751)
+
+                                p_rows = user_save.get("player", [{}])[0].get("rows", [])
+                                if p_rows and len(p_rows[0]) > 0:
+                                    p_row_data = p_rows[0]
+                                    p_id = p_row_data[1] if len(p_row_data) > 1 else 28751
+                                    nick = p_row_data[2] if len(p_row_data) > 2 else active_user
+                                    money = p_row_data[3] if len(p_row_data) > 3 else 2500
+                                    gold = p_row_data[4] if len(p_row_data) > 4 else 20
+                                    xp = p_row_data[5] if len(p_row_data) > 5 else 0
+                                    level = p_row_data[6] if len(p_row_data) > 6 else 1
+                                    rank = p_row_data[8] if len(p_row_data) > 8 else 1
+                                    farm_sz = p_row_data[9] if len(p_row_data) > 9 else 20
+                                    bg_id = p_row_data[10] if len(p_row_data) > 10 else 1
+                                else:
+                                    p_id = 28751
+                                    nick = active_user
+                                    money = 2500
+                                    gold = 20
+                                    xp = 0
+                                    level = 1
+                                    rank = 1
+                                    farm_sz = 20
+                                    bg_id = 1
+
+                                serialized_player = serialize_player_row(
+                                    identity, p_id, nick, money, gold, xp, level, rank, farm_sz, bg_id
+                                )
+                                serialized_pc = serialize_player_character_row(identity)
+
+                                # Always hydrate player & character tables for subscription 1/2 or player queries
+                                qid_num = int.from_bytes(qid, "little")
+                                if not queries or any("player" in q.lower() for q in queries) or qid_num in [1, 2]:
+                                    tables_data = [
+                                        ("player", [serialized_player]),
+                                        ("player_character", [serialized_pc])
+                                    ]
+                                else:
+                                    tables_data = []
+
+                                sub_applied = build_subscribe_applied(req_id, qid, tables_data)
+                                send_ws_frame(client_sock, 2, sub_applied)
+                                self.log_message(f"✅ [WEBSOCKET] SubscribeApplied iletildi (qid: {qid_num}, tables: {[t[0] for t in tables_data]}, nick: {nick})")
+
+                            elif msg_tag == 1: # Unsubscribe
+                                req_id = payload[1:5] if len(payload) >= 5 else b"\x01\x00\x00\x00"
+                                qid = payload[5:9] if len(payload) >= 9 else req_id
+                                unsub_applied = bytes([0x00, 0x02]) + req_id + qid
+                                send_ws_frame(client_sock, 2, unsub_applied)
+                                self.log_message(f"✅ [WEBSOCKET] UnsubscribeApplied iletildi (qid: {int.from_bytes(qid, 'little')})")
+
+                            elif msg_tag == 3: # CallReducer
+                                req_id = payload[1:5] if len(payload) >= 5 else b"\x01\x00\x00\x00"
+                                flags = payload[5] if len(payload) >= 6 else 0
+                                reducer_name_len = int.from_bytes(payload[6:10], "little") if len(payload) >= 10 else 0
+                                pos = 10
+                                reducer_name = payload[pos:pos+reducer_name_len].decode("utf-8", errors="ignore")
+                                pos += reducer_name_len
+                                args_data = payload[pos:]
+                                self.log_message(f"⚡ [CALL REDUCER] Reducer: '{reducer_name}', req_id: {int.from_bytes(req_id, 'little')}, user: '{active_user}'")
+
+                                if reducer_name == "register":
+                                    nick_len = int.from_bytes(args_data[:4], "little") if len(args_data) >= 4 else 0
+                                    chosen_nick = args_data[4:4+nick_len].decode("utf-8", errors="ignore") if nick_len > 0 else active_user
+                                    self.log_message(f"📝 [REGISTER REDUCER] Nickname seçildi: '{chosen_nick}' (Kullanıcı: {active_user})")
+                                    
+                                    # Save player nickname in DB
+                                    user_save = load_user_farm(active_user)
+                                    if not user_save:
+                                        user_save = create_starter_farm(active_user, identity, 28751)
+                                    user_save["nickname"] = chosen_nick
+                                    if "player" in user_save and user_save["player"] and "rows" in user_save["player"][0]:
+                                        if len(user_save["player"][0]["rows"]) > 0:
+                                            user_save["player"][0]["rows"][0][2] = chosen_nick
+                                    save_user_farm(active_user, user_save)
+
+                                # Reply with ReducerResult::OkEmpty (variant 1 of ReducerOutcome)
+                                # [0x00 (envelope: uncompressed), 0x06 (tag: ReducerResult), req_id, 0x01 (tag: OkEmpty)]
+                                reducer_result = bytes([0x00, 0x06]) + req_id + bytes([0x01])
+                                send_ws_frame(client_sock, 2, reducer_result)
+                                self.log_message(f"✅ [REDUCER RESULT] ReducerResult (OkEmpty) iletildi (req_id: {int.from_bytes(req_id, 'little')})")
+
+                            else:
+                                self.log_message(f"ℹ️ [WEBSOCKET] Diğer ClientMessage (tag: {msg_tag}, len: {len(payload)})")
+
                         except Exception as ex:
-                            self.log_message(f"⚠️ [WEBSOCKET] SubscribeApplied hatası: {ex}")
+                            self.log_message(f"⚠️ [WEBSOCKET ERROR] Frame işleme hatası: {ex}")
 
         except Exception as e:
             self.log_message(f"⚠️ [WEBSOCKET ERROR] {e}")
