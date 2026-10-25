@@ -174,6 +174,12 @@ def create_starter_farm(username, identity, player_id):
             row[0] = player_id * 1000 + idx
             row[1] = [identity]
 
+    # Update achievements
+    if "achievement" in save and save["achievement"]:
+        for row in save["achievement"][0].get("rows", []):
+            if len(row) > 1:
+                row[1] = [identity]
+
     # Save to disk
     save_path = get_user_save_path(username)
     with open(save_path, "w", encoding="utf-8") as f:
@@ -356,23 +362,51 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
         sys.stdout.flush()
 
     def get_auth_username(self):
-        """Extract username from Authorization Bearer JWT or query param."""
+        """Extract username from Authorization Bearer JWT, Cookie, query param, or Redis."""
+        # 1. Authorization header
         auth = self.headers.get("Authorization", "")
+        token = ""
         if auth.startswith("Bearer "):
             token = auth[7:].strip()
+        
+        # 2. Query parameter
+        if not token and "?" in self.path:
+            try:
+                q = parse_qs(urlparse(self.path).query)
+                token = q.get("token", [""])[0]
+                if q.get("username"):
+                    return q["username"][0]
+            except Exception:
+                pass
+
+        # 3. Cookie header
+        cookies_str = self.headers.get("Cookie", "")
+        if cookies_str:
+            for pair in cookies_str.split(";"):
+                parts = pair.strip().split("=", 1)
+                if len(parts) == 2:
+                    k, v = parts[0].strip(), parts[1].strip()
+                    if k == "active_user" and v:
+                        return v
+                    if k == "auth_token" and v and not token:
+                        token = v
+
+        if token:
             cached_name = db_manager.redis_get_session(token)
             if cached_name:
                 return cached_name
             parts = token.split(".")
             if len(parts) >= 2:
                 try:
-                    payload = json.loads(base64.urlsafe_b64decode(parts[1] + "===").decode("utf-8"))
+                    p_b64 = parts[1] + "=" * ((4 - len(parts[1]) % 4) % 4)
+                    payload = json.loads(base64.urlsafe_b64decode(p_b64.encode()).decode("utf-8"))
                     name = payload.get("preferred_username") or payload.get("name")
                     if name:
                         db_manager.redis_set_session(token, name)
                         return name
                 except Exception:
                     pass
+
         # Fallback to last active user in users.json or Noxaren
         users = load_users()
         if users:
@@ -466,13 +500,19 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                 db_manager.redis_set_session(jwt_token, username)
 
                 self.log_message(f"🎉 [REGISTER] Yeni oyuncu kaydedildi: {username} (ID: {new_player_id})")
+                auth_cookies = {
+                    "Set-Cookie": [
+                        f"active_user={username}; Path=/; SameSite=Lax; Max-Age=2592000",
+                        f"auth_token={jwt_token}; Path=/; SameSite=Lax; Max-Age=2592000"
+                    ]
+                }
                 self.send_json_response({
                     "idToken": jwt_token,
                     "refreshToken": jwt_token,
                     "expiresIn": 86400 * 30,
                     "tokenType": "Bearer",
                     "username": username
-                })
+                }, extra_headers=auth_cookies)
                 return
             except Exception as e:
                 self.send_json_response({"message": f"Kayıt hatası: {str(e)}"}, status=500)
@@ -527,17 +567,68 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                 db_manager.redis_set_session(jwt_token, user_record["username"])
 
                 self.log_message(f"🔑 [LOGIN] Giriş başarılı: {user_record['username']}")
+                auth_cookies = {
+                    "Set-Cookie": [
+                        f"active_user={user_record['username']}; Path=/; SameSite=Lax; Max-Age=2592000",
+                        f"auth_token={jwt_token}; Path=/; SameSite=Lax; Max-Age=2592000"
+                    ]
+                }
                 self.send_json_response({
                     "idToken": jwt_token,
                     "refreshToken": jwt_token,
                     "expiresIn": 86400 * 30,
                     "tokenType": "Bearer",
                     "username": user_record["username"]
-                })
+                }, extra_headers=auth_cookies)
                 return
             except Exception as e:
                 self.send_json_response({"message": f"Giriş hatası: {str(e)}"}, status=500)
                 return
+
+        # ---------------------------------------------------------
+        # SpacetimeDB WebSocket Token Exchange Endpoint
+        # ---------------------------------------------------------
+        if path.endswith("/identity/websocket-token") or "websocket-token" in path:
+            auth_header = self.headers.get("Authorization", "").strip()
+            token = auth_header.replace("Bearer ", "").strip() if "Bearer " in auth_header else ""
+            active_user = self.get_auth_username()
+            users = load_users()
+            user_record = users.get(active_user.lower())
+            
+            # If active_user didn't match directly, try to decode from Bearer token
+            if not user_record and token:
+                try:
+                    payload_b64 = token.split(".")[1]
+                    payload_b64 += "=" * ((4 - len(payload_b64) % 4) % 4)
+                    jwt_data = json.loads(base64.urlsafe_b64decode(payload_b64.encode()))
+                    uname = jwt_data.get("preferred_username") or jwt_data.get("name")
+                    if uname and uname.lower() in users:
+                        user_record = users[uname.lower()]
+                        active_user = user_record["username"]
+                    elif jwt_data.get("hex_identity"):
+                        identity = jwt_data["hex_identity"]
+                        user_record = {"username": uname or active_user or "Farmer", "identity": identity}
+                except Exception:
+                    pass
+
+            if not user_record:
+                if users:
+                    user_record = next(iter(users.values()))
+                    active_user = user_record.get("username", "Farmer")
+                else:
+                    active_user = "Farmer"
+                    user_record = {"username": active_user, "identity": "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9"}
+
+            identity = user_record.get("identity", "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9")
+            if not token:
+                token = create_jwt_token(active_user, identity)
+            
+            self.log_message(f"🔑 [WS-TOKEN] Token teslim edildi ({active_user}, id: {identity[:12]}...)")
+            self.send_json_response({
+                "token": token,
+                "identity": identity
+            })
+            return
 
         # ---------------------------------------------------------
         # SpacetimeDB SQL Interceptor
@@ -678,7 +769,7 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
         super().do_GET()
 
     def handle_private_websocket(self):
-        """Handle RFC 6455 SpacetimeDB WebSocket with 101 Switching Protocols & binary frames."""
+        """Handle RFC 6455 SpacetimeDB WebSocket with 101 Switching Protocols & dynamic binary frames."""
         try:
             key = self.headers.get("Sec-WebSocket-Key", "")
             magic = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -696,13 +787,68 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
             self.connection.sendall(handshake.encode("utf-8"))
             self.log_message("📡 [WEBSOCKET] 101 Switching Protocols başarıyla tamamlandı (Yerel VDS Sunucu)!")
 
-            # Send SpacetimeDB Initial Identity Binary Message
-            init_template = os.path.join(OFFLINE_DIR, "initial_world_template.bin")
-            if os.path.exists(init_template):
-                with open(init_template, "rb") as f:
-                    init_data = f.read()
-                self.connection.sendall(init_data)
-                self.log_message(f"📦 [WEBSOCKET] SpacetimeDB başlangıç kimlik paketi iletildi ({len(init_data)} bayt)")
+            # Parse query params from self.path: connection_id, token, etc.
+            parsed_url = urlparse(self.path)
+            q_params = parse_qs(parsed_url.query)
+            conn_id_param = q_params.get("connection_id", [""])[0]
+            token_param = q_params.get("token", [""])[0]
+
+            active_user = self.get_auth_username()
+            users = load_users()
+            user_record = users.get(active_user.lower())
+
+            # If user not found via auth cookie/session, check token_param
+            if not user_record and token_param:
+                try:
+                    payload_b64 = token_param.split(".")[1]
+                    payload_b64 += "=" * ((4 - len(payload_b64) % 4) % 4)
+                    jwt_data = json.loads(base64.urlsafe_b64decode(payload_b64.encode()))
+                    uname = jwt_data.get("preferred_username") or jwt_data.get("name")
+                    if uname and uname.lower() in users:
+                        user_record = users[uname.lower()]
+                        active_user = user_record["username"]
+                    elif jwt_data.get("hex_identity"):
+                        active_user = uname or "Farmer"
+                        user_record = {"username": active_user, "identity": jwt_data["hex_identity"]}
+                except Exception:
+                    pass
+
+            if not user_record:
+                if users:
+                    user_record = next(iter(users.values()))
+                    active_user = user_record.get("username", "Farmer")
+                else:
+                    active_user = "Farmer"
+                    user_record = {"username": active_user, "identity": "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9"}
+
+            identity = user_record.get("identity", "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9")
+            token = token_param if token_param else create_jwt_token(active_user, identity)
+
+            # Build BSATN InitialConnection frame
+            # 1. Identity: 32 bytes little-endian
+            clean_id = (identity[2:] if identity.startswith("0x") else identity).lower().ljust(64, '0')[:64]
+            id_bytes = bytes.fromhex(clean_id)[::-1]
+
+            # 2. Token: length (uint32 LE) + UTF-8 string
+            token_bytes = token.encode("utf-8")
+            token_len_bytes = len(token_bytes).to_bytes(4, "little")
+
+            # 3. ConnectionId: 16 bytes (u128 LE) matching client query param
+            if conn_id_param and len(conn_id_param) == 32:
+                try:
+                    cid_bytes = bytes.fromhex(conn_id_param)[::-1]
+                except Exception:
+                    cid_bytes = bytes.fromhex("908f7e6d5c4b3a291807f6e5d4c3b2a1")
+            else:
+                cid_bytes = bytes.fromhex("908f7e6d5c4b3a291807f6e5d4c3b2a1")
+
+            # 4. Trailing magic: 2 bytes (89 00)
+            trailing_magic = bytes.fromhex("8900")
+
+            # BSATN InitialConnection tag 0x00, 0x03
+            initial_payload = bytes([0x00, 0x03]) + id_bytes + token_len_bytes + token_bytes + cid_bytes + trailing_magic
+            send_ws_frame(self.connection, 2, initial_payload)
+            self.log_message(f"📦 [WEBSOCKET] Dinamik InitialConnection paketi iletildi ({active_user}, ident: {clean_id[:12]}..., cid: {conn_id_param})")
 
             client_sock = self.connection
             client_sock.settimeout(60.0)
@@ -736,7 +882,7 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                 elif opcode == 10: # Pong Frame
                     pass
                 elif opcode in [1, 2]: # Text or Binary (Reducer / Subscription message)
-                    # Connection is active, acknowledge silently
+                    self.log_message(f"📥 [WEBSOCKET RECV] Opcode: {opcode}, Len: {len(payload) if payload else 0}, Hex: {payload[:32].hex() if payload else ''}")
                     pass
 
         except Exception as e:
@@ -747,13 +893,20 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
             except Exception:
                 pass
 
-    def send_json_response(self, data, status=200):
+    def send_json_response(self, data, status=200, extra_headers=None):
         """Send formatted JSON HTTP response."""
         content = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Access-Control-Allow-Origin", "*")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                if isinstance(v, list):
+                    for item in v:
+                        self.send_header(k, item)
+                else:
+                    self.send_header(k, v)
         self.end_headers()
         self.wfile.write(content)
 
