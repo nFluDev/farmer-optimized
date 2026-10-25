@@ -1340,7 +1340,7 @@
       setTimeout(() => {
         canvas.dispatchEvent(makeMouseEvent('mouseup', x, y, 0, 0));
         canvas.dispatchEvent(makeMouseEvent('click', x, y, 0, 0));
-      }, 16);
+      }, 12);
     }
 
     function createClusterRipple(x, y) {
@@ -1352,55 +1352,62 @@
       setTimeout(() => ripple.remove(), 750);
     }
 
-    // Akıllı Toplu Tarla İşleme: Tıklanan tarlayı ve temas halindeki tüm tarlaları izometrik grid düzeninde sırayla kuyruğa alır
+    // Akıllı Toplu Tarla İşleme: Tıklanan tarlayı ve temas halindeki tüm tarlaları boşluksuz, profesyonel izometrik tarama ile sırayla kuyruğa alır
     function runClusterAction(originX, originY) {
       if (isClusterRunning) return;
       isClusterRunning = true;
 
       createClusterRipple(originX, originY);
+      try { playHarvestChime(); } catch(e) {}
 
       const zoom = currentZoomFactor || 1.0;
       const DX = Math.round(58 * zoom);
       const DY = Math.round(29 * zoom);
 
-      // İzometrik grid açılımları: Merkez (0,0) + 4 doğrudan temas eden komşu + 4 çapraz temas eden komşu
-      const offsets = [
-        [0, 0],       // 1. Tıklanan merkez tarla
-        [DX, DY],     // 2. Doğu-Güney komşu
-        [-DX, DY],    // 3. Batı-Güney komşu
-        [DX, -DY],    // 4. Doğu-Kuzey komşu
-        [-DX, -DY],   // 5. Batı-Kuzey komşu
-        [0, 2 * DY],  // 6. Güney komşu (2x2 çaprazı)
-        [0, -2 * DY], // 7. Kuzey komşu
-        [2 * DX, 0],  // 8. Doğu komşu
-        [-2 * DX, 0]  // 9. Batı komşu
-      ];
+      // Grid noktaları ve ara köprü (interstitial) noktaları:
+      // Tarlanın neresine tıklanırsa tıklansın ve zum ne olursa olsun boşluk bırakmaz
+      const rawPoints = [];
+      const maxR = clusterRadiusSetting >= 3 ? 3 : (clusterRadiusSetting >= 2 ? 2 : 1);
 
-      // Ayarlardan daha geniş küme seçildiyse dış halkaları ekle (16 veya 25 tarla):
-      if (clusterRadiusSetting >= 2) {
-        offsets.push(
-          [2 * DX, 2 * DY], [-2 * DX, 2 * DY], [2 * DX, -2 * DY], [-2 * DX, -2 * DY],
-          [DX, 3 * DY], [-DX, 3 * DY], [DX, -3 * DY], [-DX, -3 * DY],
-          [3 * DX, DY], [-3 * DX, DY], [3 * DX, -DY], [-3 * DX, -DY]
-        );
-      }
-      if (clusterRadiusSetting >= 3) {
-        offsets.push(
-          [0, 4 * DY], [0, -4 * DY], [4 * DX, 0], [-4 * DX, 0],
-          [2 * DX, 4 * DY], [-2 * DX, 4 * DY], [2 * DX, -2 * DY], [-2 * DX, -2 * DY],
-          [4 * DX, 2 * DY], [-4 * DX, 2 * DY], [4 * DX, -2 * DY], [-4 * DX, -2 * DY]
-        );
+      for (let r = -maxR; r <= maxR; r++) {
+        for (let c = -maxR; c <= maxR; c++) {
+          rawPoints.push([ (c - r) * DX, (c + r) * DY ]);
+        }
       }
 
-      showToast(`🌾 Toplu İşlem: Temas halindeki tarlalar sırayla işleniyor... (${offsets.length} nokta)`);
+      // Ara köprü noktaları (köşe tıklamalarında veya ara boşluklarda kayıp olmasını engeller)
+      for (const r of [-0.5, 0.5]) {
+        for (const c of [-0.5, 0.5]) {
+          rawPoints.push([ (c - r) * DX, (c + r) * DY ]);
+        }
+      }
+      for (const s of [-1, 1]) {
+        rawPoints.push([ 0, s * DY ]);
+        rawPoints.push([ s * DX, 0 ]);
+        rawPoints.push([ s * DX * 0.7, s * DY * 0.7 ]);
+        rawPoints.push([ -s * DX * 0.7, s * DY * 0.7 ]);
+      }
 
-      const stepDelay = 45; // ms gecikme ile Unity eylem kuyruğuna kusursuz iletim
+      // Merkezden dışa doğru sırala: Önce kullanıcının tıkladığı merkez tarla, sonra en yakın komşular işlenir
+      rawPoints.sort((a, b) => (a[0]*a[0] + a[1]*a[1]) - (b[0]*b[0] + b[1]*b[1]));
+
+      // 12px'den yakın yinelenen noktaları ayıkla
+      const offsets = [];
+      for (const pt of rawPoints) {
+        if (!offsets.some(o => (o[0]-pt[0])**2 + (o[1]-pt[1])**2 < 144)) {
+          offsets.push(pt);
+        }
+      }
+
+      showToast(`🌾 Toplu İşlem: Temas halindeki tarlalar taranıyor... (${offsets.length} nokta)`);
+
+      const stepDelay = 28; // ms gecikme ile Unity eylem kuyruğuna kusursuz iletim
       offsets.forEach(([ox, oy], idx) => {
         setTimeout(() => {
-          const targetX = originX + ox;
-          const targetY = originY + oy;
+          const targetX = Math.round(originX + ox);
+          const targetY = Math.round(originY + oy);
           const rect = canvas.getBoundingClientRect();
-          if (targetX >= rect.left && targetX <= rect.right && targetY >= rect.top && targetY <= rect.bottom) {
+          if (targetX >= rect.left + 5 && targetX <= rect.right - 5 && targetY >= rect.top + 5 && targetY <= rect.bottom - 5) {
             dispatchDiscreteTileClick(targetX, targetY);
           }
 
