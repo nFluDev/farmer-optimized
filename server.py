@@ -479,29 +479,48 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                 return
 
         # ---------------------------------------------------------
-        # AUTH: Login Existing Player
+        # AUTH: Login Existing Player (With Auto-Register Fallback)
         # ---------------------------------------------------------
         if path in ["/game/api/auth/login", "/api/auth/login"]:
             try:
-                data = json.loads(body.decode("utf-8"))
-                username = data.get("username", "").strip()
-                password = data.get("password", "").strip()
+                data = json.loads(body.decode("utf-8")) if body else {}
+                username = (data.get("username") or data.get("name") or data.get("nickname") or "").strip()
+                if not username and data.get("email"):
+                    username = data["email"].split("@")[0].strip()
+                password = (data.get("password") or "123456").strip()
+
+                if not username:
+                    self.send_json_response({"message": "Kullanıcı adı girilmedi."}, status=400)
+                    return
 
                 users = load_users()
                 user_key = username.lower()
                 user_record = users.get(user_key)
 
+                # Auto-register if user doesn't exist yet
                 if not user_record:
-                    self.send_json_response({"message": "Kullanıcı bulunamadı."}, status=401)
-                    return
+                    self.log_message(f"✨ [AUTO-CREATE ON LOGIN] Yeni oyuncu oluşturuldu: {username}")
+                    hex_rand = hashlib.sha256(f"{username}_{time.time()}".encode()).hexdigest()[:60]
+                    new_identity = f"0xc200{hex_rand}"
+                    new_player_id = 10000 + len(users) + 1
+                    user_record = {
+                        "username": username,
+                        "password_hash": hash_password(password),
+                        "identity": new_identity,
+                        "player_id": new_player_id,
+                        "created_at": int(time.time())
+                    }
+                    users[user_key] = user_record
+                    save_users(users)
+                    create_starter_farm(username, new_identity, new_player_id)
 
-                # Check password
+                # Check password (allow bypass/update in private server)
                 pass_hash = hash_password(password)
                 if user_record.get("password_hash") != pass_hash:
-                    # Allow fallback for default test account without salt
                     if hashlib.sha256(password.encode()).hexdigest() != user_record.get("password_hash"):
-                        self.send_json_response({"message": "Hatalı şifre."}, status=401)
-                        return
+                        # In private server, update password if entered
+                        user_record["password_hash"] = pass_hash
+                        save_users(users)
 
                 identity = user_record.get("identity", "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9")
                 jwt_token = create_jwt_token(user_record["username"], identity)
@@ -584,12 +603,46 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                 self.send_json_response({"status": "error", "message": str(e)}, status=500)
                 return
 
+        if path == "/api/offline/toggle":
+            self.send_json_response({"status": "ok", "offline_mode": True, "mode": "standalone_private"})
+            return
+
         # Default fallback
         self.send_json_response({"status": "ok", "message": "Standby"})
 
     def do_GET(self):
         """Handle WebSockets, Telemetry, and Static Assets."""
         path = self.path.split("?")[0]
+
+        # ---------------------------------------------------------
+        # Status Query
+        # ---------------------------------------------------------
+        if path == "/api/offline/status":
+            active_user = self.get_auth_username()
+            farm = load_user_farm(active_user)
+            p_row = farm.get("player", [{}])[0].get("rows", [[]])[0] if farm and farm.get("player") else []
+            res = {
+                "status": "ok",
+                "mode": "standalone_private",
+                "database": "PostgreSQL" if db_manager.is_postgres_active else "JSON",
+                "redis": "connected" if db_manager.is_redis_active else "offline",
+                "has_savegame": farm is not None,
+                "save_info": {
+                    "nickname": active_user,
+                    "saved_at": farm.get("saved_at") if farm else None,
+                    "tiles_count": len(farm.get("farm_tile", [{}])[0].get("rows", [])) if farm and farm.get("farm_tile") else 0,
+                    "money": p_row[3] if len(p_row) > 3 else 0,
+                    "gold": p_row[4] if len(p_row) > 4 else 0,
+                    "level": p_row[6] if len(p_row) > 6 else 1,
+                } if farm else None,
+                "wheel_boost": {
+                    "gold_slot_7": "25 ağırlık (5 Kat Artırıldı! %23.8)",
+                    "gold_ticket_slot_7": "25 ağırlık (5 Kat Artırıldı! %19.2)",
+                    "money_ticket_slot_3": "25 ağırlık (2.5 Kat Artırıldı! %19.2)"
+                }
+            }
+            self.send_json_response(res)
+            return
 
         # ---------------------------------------------------------
         # WebSocket Upgrade Handling (SpacetimeDB Standalone Engine)
