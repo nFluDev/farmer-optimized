@@ -18,12 +18,109 @@ import re
 import socket
 import ssl
 import select
+import json
+import time
 
 PORT = int(os.environ.get('PORT', 5555))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 GAME_DIR = os.path.join(BASE_DIR, "game")
+OFFLINE_DIR = os.path.join(BASE_DIR, "offline_data")
+os.makedirs(OFFLINE_DIR, exist_ok=True)
+IS_OFFLINE_MODE = os.environ.get('OFFLINE_MODE', '0') == '1'
 REMOTE_HOST = "https://farmerreborn.de"
 LAST_AUTH_HEADER = None
+
+def run_spacetimedb_sql(sql_str):
+    """Execute raw SQL query against live SpacetimeDB."""
+    try:
+        req = urllib.request.Request(
+            'https://farmerreborn.de/game/spacetimedb/v1/database/ventrue-farmer-db/sql',
+            data=sql_str.encode('utf-8'),
+            headers={'Content-Type': 'text/plain'}
+        )
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read().decode('utf-8'))
+    except Exception as e:
+        sys.stdout.write(f"❌ [SQL QUERY ERROR] {sql_str[:50]}... -> {e}\n")
+        return None
+
+def perform_offline_backup(nickname=None, identity=None):
+    """Fetch all player rows and tiles from SpacetimeDB and save to disk."""
+    try:
+        target_ident = identity
+        target_nick = nickname
+        player_data = None
+
+        if not target_ident and not target_nick:
+            save_file = os.path.join(OFFLINE_DIR, "savegame.json")
+            if os.path.exists(save_file):
+                try:
+                    with open(save_file, "r", encoding="utf-8") as f:
+                        prev = json.load(f)
+                        target_ident = prev.get("identity")
+                        target_nick = prev.get("nickname")
+                except Exception:
+                    pass
+            if not target_ident and not target_nick:
+                target_nick = "Noxaren"
+
+        if target_nick and not target_ident:
+            res = run_spacetimedb_sql(f"SELECT * FROM player WHERE nickname = '{target_nick}'")
+            if res and len(res) > 0 and len(res[0].get('rows', [])) > 0:
+                player_data = res
+                row = res[0]['rows'][0]
+                target_ident = row[0][0] if isinstance(row[0], list) and row[0] else str(row[0])
+
+        if target_ident and not player_data:
+            player_data = run_spacetimedb_sql(f"SELECT * FROM player WHERE identity = '{target_ident}'")
+            if player_data and len(player_data[0].get('rows', [])) > 0:
+                row = player_data[0]['rows'][0]
+                target_nick = row[2]
+
+        if not target_ident:
+            return {"status": "error", "message": "Kullanıcı verisi bulunamadı"}
+
+        char_data = run_spacetimedb_sql(f"SELECT * FROM player_character WHERE identity = '{target_ident}'")
+        tiles_data = run_spacetimedb_sql(f"SELECT * FROM farm_tile WHERE owner_id = '{target_ident}'")
+        animals_data = run_spacetimedb_sql(f"SELECT * FROM stall_animal WHERE owner_id = '{target_ident}'")
+        achieve_data = run_spacetimedb_sql(f"SELECT * FROM achievement WHERE identity = '{target_ident}'")
+
+        backup = {
+            "nickname": target_nick,
+            "identity": target_ident,
+            "saved_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
+            "player": player_data,
+            "player_character": char_data,
+            "farm_tile": tiles_data,
+            "stall_animal": animals_data,
+            "achievement": achieve_data
+        }
+
+        save_path = os.path.join(OFFLINE_DIR, "savegame.json")
+        with open(save_path, "w", encoding="utf-8") as f:
+            json.dump(backup, f, indent=2)
+
+        if target_nick:
+            nick_path = os.path.join(OFFLINE_DIR, f"savegame_{target_nick}.json")
+            with open(nick_path, "w", encoding="utf-8") as f:
+                json.dump(backup, f, indent=2)
+
+        p_row = player_data[0]['rows'][0] if player_data and len(player_data) > 0 and len(player_data[0].get('rows', [])) > 0 else []
+        tiles_count = len(tiles_data[0].get('rows', [])) if tiles_data and len(tiles_data) > 0 else 0
+
+        return {
+            "status": "ok",
+            "message": "Çiftlik verileri diske kaydedildi",
+            "nickname": target_nick,
+            "identity": target_ident,
+            "tiles_count": tiles_count,
+            "money": p_row[3] if len(p_row) > 3 else 0,
+            "gold": p_row[4] if len(p_row) > 4 else 0,
+            "level": p_row[6] if len(p_row) > 6 else 1,
+            "saved_at": backup["saved_at"]
+        }
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
 
 class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -50,6 +147,37 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
+        # Offline API Endpoints
+        if self.path.startswith('/api/offline/backup'):
+            content_length = int(self.headers.get('Content-Length', 0))
+            body = self.rfile.read(content_length) if content_length > 0 else b'{}'
+            try:
+                payload = json.loads(body.decode('utf-8'))
+            except Exception:
+                payload = {}
+            nick = payload.get('nickname')
+            ident = payload.get('identity')
+            res = perform_offline_backup(nick, ident)
+            resp_bytes = json.dumps(res, ensure_ascii=False).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Content-Length', str(len(resp_bytes)))
+            self.end_headers()
+            self.wfile.write(resp_bytes)
+            return
+
+        if self.path.startswith('/api/offline/toggle'):
+            global IS_OFFLINE_MODE
+            IS_OFFLINE_MODE = not IS_OFFLINE_MODE
+            res = {"status": "ok", "offline_mode": IS_OFFLINE_MODE}
+            resp_bytes = json.dumps(res).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(resp_bytes)))
+            self.end_headers()
+            self.wfile.write(resp_bytes)
+            return
+
         # Mute telemetry requests
         if self.path.startswith('/telemetry'):
             self.send_response(200)
@@ -65,6 +193,44 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
         # Normalize /root/Addressables/ or /game/root/Addressables/ to /Addressables/
         if '/root/Addressables/' in self.path:
             self.path = self.path.replace('/root/Addressables/', '/Addressables/')
+
+        # Offline Status Check
+        if self.path.startswith('/api/offline/status'):
+            save_path = os.path.join(OFFLINE_DIR, "savegame.json")
+            has_save = os.path.exists(save_path)
+            save_info = None
+            if has_save:
+                try:
+                    with open(save_path, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    p_row = data.get("player", [{}])[0].get("rows", [[]])[0]
+                    save_info = {
+                        "nickname": data.get("nickname"),
+                        "saved_at": data.get("saved_at"),
+                        "tiles_count": len(data.get("farm_tile", [{}])[0].get("rows", [])),
+                        "money": p_row[3] if len(p_row) > 3 else 0,
+                        "gold": p_row[4] if len(p_row) > 4 else 0,
+                        "level": p_row[6] if len(p_row) > 6 else 1,
+                    }
+                except Exception:
+                    pass
+            res = {
+                "offline_mode": IS_OFFLINE_MODE,
+                "has_savegame": has_save,
+                "save_info": save_info,
+                "wheel_boost": {
+                    "gold_slot_7": "25 ağırlık (5 Kat Artırıldı! Normal: %4.76 ➔ %23.8)",
+                    "gold_ticket_slot_7": "25 ağırlık (5 Kat Artırıldı! Normal: %3.8 ➔ %19.2)",
+                    "money_ticket_slot_3": "25 ağırlık (2.5 Kat Artırıldı! Normal: %7.7 ➔ %19.2)"
+                }
+            }
+            resp_bytes = json.dumps(res, ensure_ascii=False).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Content-Length', str(len(resp_bytes)))
+            self.end_headers()
+            self.wfile.write(resp_bytes)
+            return
 
         # WebSocket Upgrade Handling (SpacetimeDB proxy with same-origin)
         if self.headers.get('Upgrade', '').lower() == 'websocket':
@@ -188,6 +354,34 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
 
         content_length = int(self.headers.get('Content-Length', 0))
         body = self.rfile.read(content_length) if content_length > 0 else None
+
+        # 🎡 5X BOOST INTERCEPTOR for Wheel of Fortune Drop Rates
+        if body and '/sql' in path:
+            body_str = body.decode('utf-8', errors='ignore')
+            if 'gold_wheel_reward' in body_str:
+                sql_file = os.path.join(OFFLINE_DIR, "gold_wheel_reward_sql.json")
+                if os.path.exists(sql_file):
+                    self.log_message("🎡 [5X BOOST] Intercepted gold_wheel_reward SQL -> Serving 5x Gold Drop Rates!")
+                    with open(sql_file, 'rb') as f:
+                        content = f.read()
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/json')
+                    self.send_header('Content-Length', str(len(content)))
+                    self.end_headers()
+                    self.wfile.write(content)
+                    return
+            elif 'money_wheel_reward' in body_str:
+                sql_file = os.path.join(OFFLINE_DIR, "money_wheel_reward_sql.json")
+                if os.path.exists(sql_file):
+                    self.log_message("🎡 [5X BOOST] Intercepted money_wheel_reward SQL -> Serving 5x Ticket Drop Rates!")
+                    with open(sql_file, 'rb') as f:
+                        content = f.read()
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/json')
+                    self.send_header('Content-Length', str(len(content)))
+                    self.end_headers()
+                    self.wfile.write(content)
+                    return
 
         headers = {
             'User-Agent': self.headers.get('User-Agent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'),

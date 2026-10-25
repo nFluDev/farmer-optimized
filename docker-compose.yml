@@ -11,6 +11,8 @@ services:
       - PORT=${PORT:-5555}
       - DOMAIN=${DOMAIN:-farmer.gamehost.dev}
       - DOCKER_CONTAINER=1
+    volumes:
+      - ./offline_data:/app/offline_data
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.farmer.rule=Host(`${DOMAIN:-farmer.gamehost.dev}`)"

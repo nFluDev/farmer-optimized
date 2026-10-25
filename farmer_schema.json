@@ -1,0 +1,41 @@
+{
+  "player": [
+    "identity",
+    "player_id",
+    "nickname",
+    "money",
+    "gold",
+    "xp",
+    "level",
+    "online",
+    "rank",
+    "farm_size",
+    "background_id",
+    "has_bought_gold",
+    "status_visible",
+    "friend_count",
+    "gifts_sent",
+    "gifts_received",
+    "language",
+    "last_seen_at",
+    "created_at",
+    "tutorial_done"
+  ],
+  "player_character": [
+    "identity",
+    "gender_id",
+    "gender_variant",
+    "skin_id",
+    "skin_variant",
+    "hat_id",
+    "hat_variant",
+    "hair_id",
+    "hair_variant",
+    "tshirt_id",
+    "tshirt_variant",
+    "pants_id",
+    "pants_variant",
+    "shoe_id",
+    "shoe_variant"
+  ]
+}

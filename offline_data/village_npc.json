@@ -1,0 +1,42 @@
+[
+  {
+    "npc_id": 1,
+    "pos_row": 6,
+    "pos_col": 14,
+    "target_row": 6,
+    "target_col": 14,
+    "move_started_at_ms": 1791751318701,
+    "arrival_at_ms": 1791751319959,
+    "activity": [
+      0,
+      []
+    ],
+    "tile_id": 65535,
+    "next_action_at_ms": 1791751371640,
+    "line": [
+      0,
+      []
+    ],
+    "line_at_ms": 0
+  },
+  {
+    "npc_id": 2,
+    "pos_row": 13,
+    "pos_col": 17,
+    "target_row": 13,
+    "target_col": 17,
+    "move_started_at_ms": 1791751346731,
+    "arrival_at_ms": 1791751348408,
+    "activity": [
+      0,
+      []
+    ],
+    "tile_id": 65535,
+    "next_action_at_ms": 1791751400555,
+    "line": [
+      0,
+      []
+    ],
+    "line_at_ms": 0
+  }
+]
