@@ -1109,7 +1109,10 @@
     <div class="simple-card">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
         <h3 style="color:#9fe659;">🌾 Vanilla Çiftlik & Hesap Kaydı</h3>
-        <button class="window-btn" id="closeAccountBtn">✕</button>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button class="btn-action" style="padding:3px 8px; font-size:11px; background:#a93226;" onclick="logoutCurrentAccount()">🚪 Çıkış Yap</button>
+          <button class="window-btn" id="closeAccountBtn">✕</button>
+        </div>
       </div>
 
       <p style="font-size:12px; color:#95b59e; margin-bottom:14px; line-height:1.4;">
@@ -2017,41 +2020,15 @@
     }
 
     async function syncAccountsWithServer() {
-      try {
-        const res = await fetch('/api/accounts');
-        if (res.ok) {
-          const serverAccs = await res.json();
-          if (Array.isArray(serverAccs)) {
-            const localAccs = getAccounts();
-            const merged = [...serverAccs];
-            for (const la of localAccs) {
-              const existing = merged.find(m => m.username.toLowerCase() === la.username.toLowerCase());
-              if (!existing) {
-                merged.push(la);
-                fetch('/api/accounts', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ action: 'save', username: la.username, password: la.password || '', isDefault: la.isDefault })
-                }).catch(() => {});
-              } else if (la.password && !existing.password) {
-                existing.password = la.password;
-                fetch('/api/accounts', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ action: 'save', username: existing.username, password: la.password, isDefault: existing.isDefault })
-                }).catch(() => {});
-              }
-            }
-            saveAccounts(merged);
-            if (typeof renderAccounts === 'function') renderAccounts();
-            return merged;
-          }
-        }
-      } catch(e) {
-        console.warn('VDS hesap senkronizasyon hatası:', e);
-      }
       return getAccounts();
     }
+
+    window.logoutCurrentAccount = function() {
+      localStorage.removeItem('vp_website_session');
+      localStorage.removeItem('farmer_last_user');
+      showToast('👋 Başarıyla çıkış yapıldı! Yeniden başlatılıyor...');
+      setTimeout(() => location.reload(), 400);
+    };
 
     window.__captureLoginAccount = function(username, password) {
       if (!username) return;

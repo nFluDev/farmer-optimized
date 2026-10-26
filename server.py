@@ -452,7 +452,7 @@ def make_player_presence(ident_bytes, username, r=16, c=16, target_r=16, target_
     struct.pack_into('<HHHH', pp, 76, r, c, target_r, target_c)
     if move_time > 0:
         arrival = move_time + max(400, travel_ms)
-        struct.pack_into('<QQQ', pp, 84, move_time, arrival, move_time)
+        struct.pack_into('<QQQ', pp, 84, move_time, move_time, arrival)
         struct.pack_into('<Q', pp, 115, move_time)
     return bytes(pp)
 
@@ -1151,10 +1151,9 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
 
         norm_path = self.path[5:] if self.path.startswith('/game/') else self.path
 
-        # VDS Accounts Storage API
+        # Accounts API - do not leak all users' credentials
         if norm_path.startswith('/api/accounts'):
-            accs = load_accounts()
-            resp_bytes = json.dumps(accs, ensure_ascii=False).encode('utf-8')
+            resp_bytes = json.dumps([], ensure_ascii=False).encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
             self.send_header('Content-Length', str(len(resp_bytes)))
@@ -1268,12 +1267,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         pass
 
         if not username:
-            accs = load_accounts()
-            if accs:
-                def_acc = next((a for a in accs if a.get('isDefault')), accs[0])
-                username = def_acc.get('username')
-            else:
-                username = "Farmer"
+            username = "Guest"
 
         user_save = load_user_save(username)
         user_ident = DEFAULT_PLAYER_IDENTITY
