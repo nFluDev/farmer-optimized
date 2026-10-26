@@ -26,6 +26,10 @@ import secrets
 import base64
 import random
 import brotli
+import db_manager
+
+# Initialize PostgreSQL & Redis if available in Dokploy environment
+db_manager.init_db()
 
 PORT = int(os.environ.get('PORT', 5555))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -61,21 +65,12 @@ def save_accounts(accs):
         return False
 
 def load_users():
-    if os.path.exists(USERS_FILE):
-        try:
-            with open(USERS_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            return {}
-    return {}
+    return db_manager.db_load_users()
 
 def save_users(users):
-    try:
-        with open(USERS_FILE, "w", encoding="utf-8") as f:
-            json.dump(users, f, indent=2, ensure_ascii=False)
-        return True
-    except Exception:
-        return False
+    for u in users.values():
+        db_manager.db_save_user(u)
+    return True
 
 CROPS_BY_ID = {}
 try:
@@ -163,45 +158,30 @@ OFFICIAL_STARTING_TILES = [
 
 def load_user_save(username=None):
     uname = (username or "Farmer").strip()
-    save_file = os.path.join(OFFLINE_DIR, f"savegame_{uname}.json")
-    if not os.path.exists(save_file):
-        lower_file = os.path.join(OFFLINE_DIR, f"savegame_{uname.lower()}.json")
-        if os.path.exists(lower_file):
-            save_file = lower_file
-        else:
-            saves_file = os.path.join(OFFLINE_DIR, "saves", f"{uname.lower()}.json")
-            if os.path.exists(saves_file):
-                save_file = saves_file
-
-    if os.path.exists(save_file):
-        try:
-            with open(save_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                if data and "farm_tiles" in data:
-                    if len(data.get("farm_tiles", [])) < 18 or data.get("farm_size", 0) < 32:
-                        data["farm_size"] = 32
-                        data["farm_tiles"] = [dict(t) for t in OFFICIAL_STARTING_TILES]
-                        save_user_save(data, uname)
-                    # Correct object types for existing tiles
-                    migrated = False
-                    for t in data.get("farm_tiles", []):
-                        oid = t.get("object_id", 1)
-                        if oid >= 3000 and t.get("object_type") != 4:
-                            t["object_type"] = 4
-                            t["field_state"] = 0
-                            t["crop_id"] = 0
-                            migrated = True
-                        elif 2000 <= oid < 3000 and t.get("object_type") != 2:
-                            t["object_type"] = 2
-                            migrated = True
-                        elif 1000 <= oid < 2000 and t.get("object_type") != 1:
-                            t["object_type"] = 1
-                            migrated = True
-                    if migrated:
-                        save_user_save(data, uname)
-                    return data
-        except Exception:
-            pass
+    data = db_manager.db_load_farm(uname)
+    if data and "farm_tiles" in data:
+        if len(data.get("farm_tiles", [])) < 18 or data.get("farm_size", 0) < 32:
+            data["farm_size"] = 32
+            data["farm_tiles"] = [dict(t) for t in OFFICIAL_STARTING_TILES]
+            save_user_save(data, uname)
+        # Correct object types for existing tiles
+        migrated = False
+        for t in data.get("farm_tiles", []):
+            oid = t.get("object_id", 1)
+            if oid >= 3000 and t.get("object_type") != 4:
+                t["object_type"] = 4
+                t["field_state"] = 0
+                t["crop_id"] = 0
+                migrated = True
+            elif 2000 <= oid < 3000 and t.get("object_type") != 2:
+                t["object_type"] = 2
+                migrated = True
+            elif 1000 <= oid < 2000 and t.get("object_type") != 1:
+                t["object_type"] = 1
+                migrated = True
+        if migrated:
+            save_user_save(data, uname)
+        return data
 
     # 100% Vanilla Starter Farm
     ident = DEFAULT_PLAYER_IDENTITY
@@ -248,10 +228,7 @@ def load_user_save(username=None):
 def save_user_save(save_data, username=None):
     try:
         uname = username or save_data.get("username", "Farmer")
-        save_path = os.path.join(OFFLINE_DIR, f"savegame_{uname}.json")
-        with open(save_path, "w", encoding="utf-8") as f:
-            json.dump(save_data, f, indent=2, ensure_ascii=False)
-        return True
+        return db_manager.db_save_farm(uname, save_data)
     except Exception as e:
         sys.stdout.write(f"❌ [SAVE ERROR] {e}\n")
         return False
@@ -834,7 +811,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             username = None
             if 'Bearer ' in auth_hdr:
                 id_tok = auth_hdr.split('Bearer ', 1)[1].strip()
-                username = WS_TOKEN_TO_USER.get(id_tok)
+                username = WS_TOKEN_TO_USER.get(id_tok) or db_manager.db_get_session(id_tok)
                 if not username:
                     try:
                         parts = id_tok.split('.')
@@ -847,6 +824,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         pass
             if username:
                 WS_TOKEN_TO_USER[token_val] = username
+                db_manager.db_set_session(token_val, username)
             resp_bytes = json.dumps({"token": token_val}).encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
@@ -950,6 +928,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             sig = base64.urlsafe_b64encode(hashlib.sha256(f"{header_b64}.{payload_b64}".encode('utf-8')).digest()).decode('utf-8').rstrip('=')
             id_token = f"{header_b64}.{payload_b64}.{sig}"
             WS_TOKEN_TO_USER[id_token] = username
+            db_manager.db_set_session(id_token, username)
 
             res = {
                 "status": "ok",
@@ -1044,6 +1023,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             sig = base64.urlsafe_b64encode(hashlib.sha256(f"{header_b64}.{payload_b64}".encode('utf-8')).digest()).decode('utf-8').rstrip('=')
             id_token = f"{header_b64}.{payload_b64}.{sig}"
             WS_TOKEN_TO_USER[id_token] = u_entry['username']
+            db_manager.db_set_session(id_token, u_entry['username'])
             res = {
                 "status": "ok",
                 "idToken": id_token,
@@ -1283,13 +1263,14 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
         if 'user' in qs:
             username = qs['user'][0]
         elif 'token' in qs:
-            username = WS_TOKEN_TO_USER.get(qs['token'][0])
+            tok = qs['token'][0]
+            username = WS_TOKEN_TO_USER.get(tok) or db_manager.db_get_session(tok)
 
         if not username:
             auth_hdr = self.headers.get('Authorization') or LAST_AUTH_HEADER or ''
             if 'Bearer ' in auth_hdr:
                 token = auth_hdr.split('Bearer ', 1)[1].strip()
-                username = WS_TOKEN_TO_USER.get(token)
+                username = WS_TOKEN_TO_USER.get(token) or db_manager.db_get_session(token)
                 if not username:
                     try:
                         parts = token.split('.')

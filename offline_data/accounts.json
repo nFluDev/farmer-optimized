@@ -8,7 +8,7 @@
   {
     "username": "Noxaren",
     "password": "Stann5192",
-    "isDefault": false,
+    "isDefault": true,
     "addedAt": "2026-10-26 18:54:24"
   },
   {
@@ -20,7 +20,7 @@
   {
     "username": "FarmerTester",
     "password": "testpassword123",
-    "isDefault": true,
+    "isDefault": false,
     "addedAt": "2026-10-26 20:43:40"
   }
 ]

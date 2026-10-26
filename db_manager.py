@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Farmer Reborn - Database & Cache Manager (PostgreSQL + Redis + JSON Fallback)
+Farmer Reborn - Database & Cache Manager (PostgreSQL + Redis + JSON Redundancy)
 - Connects to PostgreSQL & Redis within Dokploy internal Docker network.
-- Automatically creates tables (users, player_saves).
+- Automatically creates and manages tables (users, player_saves).
 - Seamless zero-downtime fallback to local JSON files if DB is unreachable.
-- Automatic migration from JSON files to PostgreSQL on initial connection.
-- Dual-write redundancy: saves to PostgreSQL and keeps offline_data JSON in sync.
+- Automatic migration from local JSON files to PostgreSQL on initial connection.
+- Real-time dual-write: writes to Redis and PostgreSQL immediately on every user action.
 """
 
 import os
@@ -13,6 +13,7 @@ import sys
 import json
 import time
 import re
+import secrets
 
 DATABASE_URL = os.environ.get(
     "DATABASE_URL",
@@ -63,7 +64,6 @@ def get_pg_connection():
 
     try:
         if pg_conn and not pg_conn.closed:
-            # Test connection health
             with pg_conn.cursor() as cur:
                 cur.execute("SELECT 1;")
             return pg_conn
@@ -110,7 +110,7 @@ def get_redis_connection():
 def init_db():
     """Initialize PostgreSQL tables and migrate existing JSON files if needed."""
     global is_postgres_active, is_redis_active
-    sys.stdout.write("🔌 [DB] Veritabanı ve önbellek servisleri kontrol ediliyor...\n")
+    sys.stdout.write("🔌 [DB] PostgreSQL ve Redis bağlantıları kontrol ediliyor...\n")
 
     conn = get_pg_connection()
     if conn:
@@ -119,10 +119,11 @@ def init_db():
                 cur.execute("""
                     CREATE TABLE IF NOT EXISTS users (
                         username VARCHAR(64) PRIMARY KEY,
-                        password_hash VARCHAR(128) NOT NULL,
+                        password TEXT NOT NULL,
                         identity VARCHAR(128) NOT NULL,
-                        player_id BIGINT NOT NULL,
-                        created_at BIGINT NOT NULL
+                        player_id BIGINT DEFAULT 1000001,
+                        data JSONB DEFAULT '{}',
+                        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
                     );
                 """)
                 cur.execute("""
@@ -133,19 +134,39 @@ def init_db():
                         updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
                     );
                 """)
+                # Ensure compatibility columns exist
+                try:
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS password TEXT;")
+                except Exception:
+                    pass
+                try:
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS data JSONB DEFAULT '{}';")
+                except Exception:
+                    pass
             sys.stdout.write("✅ [PostgreSQL] Bağlantı başarılı ve tablolar hazır!\n")
             migrate_json_to_postgres(conn)
         except Exception as e:
             sys.stdout.write(f"⚠️ [PostgreSQL Init Error] {e}\n")
             is_postgres_active = False
     else:
-        sys.stdout.write("📁 [PostgreSQL] Ulaşılamadı. Yerel JSON dosya depolaması aktif.\n")
+        sys.stdout.write("📁 [PostgreSQL] Ulaşılamadı. Yerel dosya depolaması aktif.\n")
 
     r = get_redis_connection()
     if r:
-        sys.stdout.write("⚡ [Redis] Bağlantı başarılı! Hızlı oturum önbelleği devrede.\n")
+        sys.stdout.write("⚡ [Redis] Bağlantı başarılı! Hızlı oturum ve veri önbelleği aktif.\n")
     else:
         sys.stdout.write("📁 [Redis] Ulaşılamadı. Bellek içi oturum depolaması aktif.\n")
+
+
+def sanitize_null_bytes(obj):
+    """Recursively sanitize string NUL bytes to avoid PostgreSQL string literal errors."""
+    if isinstance(obj, str):
+        return obj.replace("\x00", "").replace("\u0000", "")
+    elif isinstance(obj, list):
+        return [sanitize_null_bytes(item) for item in obj]
+    elif isinstance(obj, dict):
+        return {sanitize_null_bytes(k): sanitize_null_bytes(v) for k, v in obj.items()}
+    return obj
 
 
 def migrate_json_to_postgres(conn):
@@ -159,60 +180,108 @@ def migrate_json_to_postgres(conn):
                 with open(USERS_FILE, "r", encoding="utf-8") as f:
                     users = json.load(f)
                 for u_key, u in users.items():
+                    pwd = u.get("password") or u.get("password_hash") or ""
+                    ident = u.get("identity") or ("0xc200" + secrets.token_hex(30))
+                    uname = u.get("username", u_key)
                     cur.execute("""
-                        INSERT INTO users (username, password_hash, identity, player_id, created_at)
-                        VALUES (%s, %s, %s, %s, %s)
-                        ON CONFLICT (username) DO NOTHING;
-                    """, (u["username"], u["password_hash"], u["identity"], u["player_id"], u["created_at"]))
+                        INSERT INTO users (username, password, identity, data, created_at)
+                        VALUES (%s, %s, %s, %s, NOW())
+                        ON CONFLICT (username) DO UPDATE SET
+                            password = EXCLUDED.password,
+                            identity = EXCLUDED.identity,
+                            data = EXCLUDED.data;
+                    """, (uname, pwd, ident, Json(u)))
 
-                # Also migrate saves
-                if os.path.exists(SAVES_DIR):
-                    for fname in os.listdir(SAVES_DIR):
-                        if fname.endswith(".json"):
-                            uname = fname[:-5]
-                            fpath = os.path.join(SAVES_DIR, fname)
-                            try:
-                                with open(fpath, "r", encoding="utf-8") as sf:
-                                    sdata = json.load(sf)
-                                    ident = sdata.get("identity", "0xc200")
-                                    cur.execute("""
-                                        INSERT INTO player_saves (username, identity, data, updated_at)
-                                        VALUES (%s, %s, %s, NOW())
-                                        ON CONFLICT (username) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW();
-                                    """, (sdata.get("nickname", uname), ident, Json(sdata)))
-                            except Exception as se:
-                                sys.stdout.write(f"⚠️ Save migration error {fname}: {se}\n")
-                sys.stdout.write("🎉 [Migration] Aktarım başarıyla tamamlandı!\n")
+            # Migrate saves from offline_data/savegame_*.json and offline_data/saves/*.json
+            save_files = []
+            if os.path.exists(OFFLINE_DIR):
+                for f in os.listdir(OFFLINE_DIR):
+                    if f.startswith("savegame_") and f.endswith(".json"):
+                        save_files.append((f[len("savegame_"):-5], os.path.join(OFFLINE_DIR, f)))
+            if os.path.exists(SAVES_DIR):
+                for f in os.listdir(SAVES_DIR):
+                    if f.endswith(".json"):
+                        save_files.append((f[:-5], os.path.join(SAVES_DIR, f)))
+
+            for uname, fpath in save_files:
+                if uname.lower() in ("template", "guest"):
+                    continue
+                try:
+                    with open(fpath, "r", encoding="utf-8") as sf:
+                        sdata = json.load(sf)
+                    ident = str(sdata.get("owner_id") or sdata.get("identity") or "0xc200")
+                    sdata = sanitize_null_bytes(sdata)
+                    cur.execute("""
+                        INSERT INTO player_saves (username, identity, data, updated_at)
+                        VALUES (%s, %s, %s, NOW())
+                        ON CONFLICT (username) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW();
+                    """, (uname, ident, Json(sdata)))
+                except Exception as se:
+                    sys.stdout.write(f"⚠️ Save migration error {uname}: {se}\n")
     except Exception as e:
         sys.stdout.write(f"⚠️ [Migration Error] {e}\n")
 
 
 # ==============================================================================
-# USER OPERATIONS
+# USER OPERATIONS (PostgreSQL + Redis + JSON Redundancy)
 # ==============================================================================
 
 def db_load_users():
-    """Load all users from PostgreSQL or fallback to JSON."""
+    """Load all users from PostgreSQL, Redis, or fallback to JSON."""
+    r = get_redis_connection()
+
+    # 1. Try PostgreSQL
     conn = get_pg_connection()
     if conn:
         try:
             with conn.cursor() as cur:
-                cur.execute("SELECT username, password_hash, identity, player_id, created_at FROM users;")
+                cur.execute("SELECT username, password, identity, data, created_at FROM users;")
                 rows = cur.fetchall()
                 users = {}
-                for r in rows:
-                    users[r[0].lower()] = {
-                        "username": r[0],
-                        "password_hash": r[1],
-                        "identity": r[2],
-                        "player_id": r[3],
-                        "created_at": r[4]
+                for row in rows:
+                    uname = row[0]
+                    pwd = row[1]
+                    ident = row[2]
+                    extra = row[3] if isinstance(row[3], dict) else {}
+                    u_dict = {
+                        "username": uname,
+                        "password": pwd,
+                        "identity": ident,
+                        "createdAt": str(row[4])
                     }
+                    if extra:
+                        u_dict.update(extra)
+                    u_dict["username"] = uname
+                    u_dict["password"] = pwd
+                    u_dict["identity"] = ident
+                    users[uname.lower()] = u_dict
+
+                # Cache in Redis for fast access
+                if r:
+                    try:
+                        r.setex("users:all", 300, json.dumps(users))
+                    except Exception:
+                        pass
+                try:
+                    with open(USERS_FILE, "w", encoding="utf-8") as f:
+                        json.dump(users, f, indent=2, ensure_ascii=False)
+                except Exception:
+                    pass
+
                 return users
         except Exception as e:
             sys.stdout.write(f"⚠️ [PostgreSQL Load Users Error] {e}\n")
 
-    # Fallback to JSON
+    # 2. Try Redis cache
+    if r:
+        try:
+            cached = r.get("users:all")
+            if cached:
+                return json.loads(cached.decode("utf-8"))
+        except Exception:
+            pass
+
+    # 3. Fallback to local JSON
     if os.path.exists(USERS_FILE):
         try:
             with open(USERS_FILE, "r", encoding="utf-8") as f:
@@ -223,9 +292,13 @@ def db_load_users():
 
 
 def db_save_user(user_record):
-    """Save user record to PostgreSQL and JSON."""
-    username = user_record["username"]
+    """Save user record to PostgreSQL, Redis, and local JSON."""
+    username = user_record.get("username", "").strip()
+    if not username:
+        return False
     user_key = username.lower()
+    password = user_record.get("password") or user_record.get("password_hash") or ""
+    identity = user_record.get("identity") or ("0xc200" + secrets.token_hex(30))
 
     # 1. Save to PostgreSQL
     conn = get_pg_connection()
@@ -233,100 +306,114 @@ def db_save_user(user_record):
         try:
             with conn.cursor() as cur:
                 cur.execute("""
-                    INSERT INTO users (username, password_hash, identity, player_id, created_at)
-                    VALUES (%s, %s, %s, %s, %s)
+                    INSERT INTO users (username, password, identity, data, created_at)
+                    VALUES (%s, %s, %s, %s, NOW())
                     ON CONFLICT (username) DO UPDATE SET
-                        password_hash = EXCLUDED.password_hash,
+                        password = EXCLUDED.password,
                         identity = EXCLUDED.identity,
-                        player_id = EXCLUDED.player_id;
-                """, (
-                    username,
-                    user_record["password_hash"],
-                    user_record["identity"],
-                    user_record["player_id"],
-                    user_record["created_at"]
-                ))
+                        data = EXCLUDED.data;
+                """, (username, password, identity, Json(user_record)))
         except Exception as e:
             sys.stdout.write(f"⚠️ [PostgreSQL Save User Error] {e}\n")
 
-    # 2. Dual-write to JSON
+    # 2. Invalidate / update Redis cache
+    r = get_redis_connection()
+    if r:
+        try:
+            r.delete("users:all")
+            r.setex(f"user:{user_key}", 86400, json.dumps(user_record))
+        except Exception:
+            pass
+
+    # 3. Dual-write to local JSON
     try:
         users = {}
         if os.path.exists(USERS_FILE):
-            with open(USERS_FILE, "r", encoding="utf-8") as f:
-                users = json.load(f)
+            try:
+                with open(USERS_FILE, "r", encoding="utf-8") as f:
+                    users = json.load(f)
+            except Exception:
+                pass
         users[user_key] = user_record
-        temp = USERS_FILE + ".tmp"
-        with open(temp, "w", encoding="utf-8") as f:
+        tmp = USERS_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(users, f, indent=2, ensure_ascii=False)
-        os.replace(temp, USERS_FILE)
+        os.replace(tmp, USERS_FILE)
     except Exception as e:
         sys.stdout.write(f"⚠️ [JSON Save User Error] {e}\n")
+    return True
 
 
 # ==============================================================================
-# FARM SAVE OPERATIONS
+# FARM SAVE OPERATIONS (PostgreSQL + Redis + JSON Redundancy)
 # ==============================================================================
 
 def db_load_farm(username):
-    """Load player farm from PostgreSQL or fallback to JSON."""
-    clean_user = re.sub(r'[^a-zA-Z0-9_]', '', username.lower())
+    """Load player farm from Redis, PostgreSQL, or fallback to JSON."""
+    if not username:
+        return None
+    clean_user = username.strip()
 
-    # 1. Try PostgreSQL
+    # 1. Try Redis cache (instant response)
+    r = get_redis_connection()
+    if r:
+        try:
+            cached = r.get(f"farm:{clean_user.lower()}")
+            if cached:
+                return json.loads(cached.decode("utf-8"))
+        except Exception:
+            pass
+
+    # 2. Try PostgreSQL
     conn = get_pg_connection()
     if conn:
         try:
             with conn.cursor() as cur:
-                cur.execute("SELECT data FROM player_saves WHERE LOWER(username) = LOWER(%s) OR LOWER(username) = LOWER(%s);", (clean_user, username))
+                cur.execute("SELECT data FROM player_saves WHERE LOWER(username) = LOWER(%s);", (clean_user,))
                 row = cur.fetchone()
                 if row and row[0]:
-                    return row[0]
+                    farm_data = row[0]
+                    # Cache in Redis for 1 hour
+                    if r:
+                        try:
+                            r.setex(f"farm:{clean_user.lower()}", 3600, json.dumps(farm_data))
+                        except Exception:
+                            pass
+                    return farm_data
         except Exception as e:
             sys.stdout.write(f"⚠️ [PostgreSQL Load Farm Error] {e}\n")
 
-    # 2. Try JSON
-    save_path = os.path.join(SAVES_DIR, f"{clean_user}.json")
-    if os.path.exists(save_path):
-        try:
-            with open(save_path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-
-    # Fallback to savegame.json or noxaren.json ONLY for Noxaren
-    if clean_user == "noxaren":
-        for fb in ["savegame.json", "saves/noxaren.json", "savegame_Noxaren.json"]:
-            fb_path = os.path.join(OFFLINE_DIR, fb)
-            if os.path.exists(fb_path):
-                try:
-                    with open(fb_path, "r", encoding="utf-8") as f:
-                        return json.load(f)
-                except Exception:
-                    pass
+    # 3. Fallback to Local JSON
+    for pattern in [f"savegame_{clean_user}.json", f"savegame_{clean_user.lower()}.json", f"saves/{clean_user.lower()}.json"]:
+        p = os.path.join(OFFLINE_DIR, pattern)
+        if os.path.exists(p):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    farm_data = json.load(f)
+                    return farm_data
+            except Exception:
+                pass
 
     return None
 
 
-def sanitize_null_bytes(obj):
-    """Recursively sanitize string NUL bytes to avoid PostgreSQL string literal errors."""
-    if isinstance(obj, str):
-        return obj.replace("\x00", "").replace("\u0000", "")
-    elif isinstance(obj, list):
-        return [sanitize_null_bytes(item) for item in obj]
-    elif isinstance(obj, dict):
-        return {sanitize_null_bytes(k): sanitize_null_bytes(v) for k, v in obj.items()}
-    return obj
-
 def db_save_farm(username, farm_data):
-    """Save player farm to PostgreSQL and JSON."""
-    clean_user = re.sub(r'[^a-zA-Z0-9_]', '', username.lower())
+    """Save player farm to Redis, PostgreSQL, and JSON."""
+    if not username or not farm_data:
+        return False
+    clean_user = username.strip()
     farm_data = sanitize_null_bytes(farm_data)
-    identity = farm_data.get("identity", "0xc200")
-    nick = farm_data.get("nickname", username)
-    if nick:
-        nick = nick.replace("\x00", "").replace("\u0000", "").strip()
+    identity = str(farm_data.get("owner_id") or farm_data.get("identity") or "0xc200")
 
-    # 1. Save to PostgreSQL
+    # 1. Save to Redis (instant cache)
+    r = get_redis_connection()
+    if r:
+        try:
+            r.setex(f"farm:{clean_user.lower()}", 3600, json.dumps(farm_data))
+        except Exception:
+            pass
+
+    # 2. Save to PostgreSQL (permanent persistence)
     conn = get_pg_connection()
     if conn:
         try:
@@ -342,37 +429,38 @@ def db_save_farm(username, farm_data):
         except Exception as e:
             sys.stdout.write(f"⚠️ [PostgreSQL Save Farm Error] {e}\n")
 
-    # 2. Dual-write to JSON
+    # 3. Dual-write to Local JSON
     try:
-        save_path = os.path.join(SAVES_DIR, f"{clean_user}.json")
-        temp_path = save_path + ".tmp"
-        with open(temp_path, "w", encoding="utf-8") as f:
+        p = os.path.join(OFFLINE_DIR, f"savegame_{clean_user}.json")
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(farm_data, f, indent=2, ensure_ascii=False)
-        os.replace(temp_path, save_path)
+        os.replace(tmp, p)
     except Exception as e:
         sys.stdout.write(f"⚠️ [JSON Save Farm Error] {e}\n")
+    return True
 
 
 # ==============================================================================
 # REDIS SESSION & CACHING
 # ==============================================================================
 
-def redis_set_session(token, username, expire_seconds=86400*30):
+def db_set_session(token, username, expire_seconds=86400*30):
     """Cache active session in Redis."""
     r = get_redis_connection()
     if r:
         try:
-            r.setex(f"session:{token[:32]}", expire_seconds, username)
+            r.setex(f"session:{token[:64]}", expire_seconds, username)
         except Exception:
             pass
 
 
-def redis_get_session(token):
+def db_get_session(token):
     """Retrieve username for session token from Redis."""
     r = get_redis_connection()
     if r:
         try:
-            val = r.get(f"session:{token[:32]}")
+            val = r.get(f"session:{token[:64]}")
             return val.decode("utf-8") if val else None
         except Exception:
             pass
