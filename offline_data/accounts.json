@@ -1,32 +1,14 @@
 [
   {
+    "username": "test",
+    "password": "test",
+    "isDefault": true,
+    "addedAt": "2026-10-26 17:23:38"
+  },
+  {
     "username": "Noxaren",
     "password": "Stann5192",
     "isDefault": false,
-    "addedAt": "2026-10-26 15:47:52"
-  },
-  {
-    "username": "test",
-    "password": "test",
-    "isDefault": false,
-    "addedAt": "2026-10-26 15:48:53"
-  },
-  {
-    "username": "test",
-    "password": "test",
-    "isDefault": false,
-    "addedAt": "2026-10-26 15:48:53"
-  },
-  {
-    "username": "tst",
-    "password": "tst",
-    "isDefault": false,
-    "addedAt": "2026-10-26 15:56:56"
-  },
-  {
-    "username": "tst",
-    "password": "tst",
-    "isDefault": true,
-    "addedAt": "2026-10-26 15:56:56"
+    "addedAt": "2026-10-26 17:23:38"
   }
 ]

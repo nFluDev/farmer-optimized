@@ -75,6 +75,49 @@ def save_users(users):
     except Exception:
         return False
 
+CROPS_BY_ID = {}
+try:
+    with open(os.path.join(OFFLINE_DIR, "crop_config.json"), "r", encoding="utf-8") as f:
+        for c in json.load(f):
+            CROPS_BY_ID[c["crop_id"]] = c
+except Exception as e:
+    pass
+
+EXPANSIONS_CONFIG = [
+    {"expansion_id": 0, "cost_money": 0, "cost_gold": 3, "farm_size": 10, "xp": 100, "required_level": 1},
+    {"expansion_id": 1, "cost_money": 5000, "cost_gold": 0, "farm_size": 10, "xp": 300, "required_level": 3},
+    {"expansion_id": 2, "cost_money": 0, "cost_gold": 9, "farm_size": 12, "xp": 900, "required_level": 3},
+    {"expansion_id": 3, "cost_money": 12500, "cost_gold": 0, "farm_size": 12, "xp": 1200, "required_level": 8},
+    {"expansion_id": 4, "cost_money": 0, "cost_gold": 21, "farm_size": 14, "xp": 1800, "required_level": 5},
+    {"expansion_id": 5, "cost_money": 25000, "cost_gold": 0, "farm_size": 14, "xp": 2100, "required_level": 13},
+    {"expansion_id": 6, "cost_money": 0, "cost_gold": 33, "farm_size": 16, "xp": 2700, "required_level": 8},
+]
+
+OFFICIAL_STARTING_TILES = [
+    {"id": 1000001, "r": 10, "c": 10, "crop_id": 0, "field_state": 1, "object_id": 1, "object_type": 0, "finish_offset_min": 0, "size_row": 1, "size_col": 1},
+    {"id": 1000002, "r": 14, "c": 10, "crop_id": 0, "field_state": 1, "object_id": 1, "object_type": 0, "finish_offset_min": 0, "size_row": 1, "size_col": 1},
+    {"id": 1000003, "r": 18, "c": 10, "crop_id": 0, "field_state": 0, "object_id": 1, "object_type": 0, "finish_offset_min": 0, "size_row": 1, "size_col": 1},
+    {"id": 1000004, "r": 22, "c": 10, "crop_id": 0, "field_state": 0, "object_id": 1, "object_type": 0, "finish_offset_min": 0, "size_row": 1, "size_col": 1},
+
+    {"id": 1000005, "r": 10, "c": 14, "crop_id": 1015, "field_state": 2, "object_id": 1, "object_type": 0, "finish_offset_min": 0, "size_row": 1, "size_col": 1},
+    {"id": 1000006, "r": 14, "c": 14, "crop_id": 1015, "field_state": 2, "object_id": 1, "object_type": 0, "finish_offset_min": 0, "size_row": 1, "size_col": 1},
+    {"id": 1000007, "r": 18, "c": 14, "crop_id": 1015, "field_state": 2, "object_id": 1, "object_type": 0, "finish_offset_min": 0, "size_row": 1, "size_col": 1},
+    {"id": 1000008, "r": 22, "c": 14, "crop_id": 1015, "field_state": 2, "object_id": 1, "object_type": 0, "finish_offset_min": 0, "size_row": 1, "size_col": 1},
+
+    {"id": 1000009, "r": 10, "c": 18, "crop_id": 1019, "field_state": 2, "object_id": 1, "object_type": 0, "finish_offset_min": 5, "size_row": 1, "size_col": 1},
+    {"id": 1000010, "r": 14, "c": 18, "crop_id": 1019, "field_state": 2, "object_id": 1, "object_type": 0, "finish_offset_min": 5, "size_row": 1, "size_col": 1},
+    {"id": 1000011, "r": 18, "c": 18, "crop_id": 1017, "field_state": 2, "object_id": 1, "object_type": 0, "finish_offset_min": 3, "size_row": 1, "size_col": 1},
+    {"id": 1000012, "r": 22, "c": 18, "crop_id": 1017, "field_state": 2, "object_id": 1, "object_type": 0, "finish_offset_min": 3, "size_row": 1, "size_col": 1},
+
+    {"id": 1000013, "r": 10, "c": 22, "crop_id": 1020, "field_state": 2, "object_id": 1, "object_type": 0, "finish_offset_min": 8, "size_row": 1, "size_col": 1},
+    {"id": 1000014, "r": 14, "c": 22, "crop_id": 1020, "field_state": 2, "object_id": 1, "object_type": 0, "finish_offset_min": 8, "size_row": 1, "size_col": 1},
+    {"id": 1000015, "r": 18, "c": 22, "crop_id": 1016, "field_state": 2, "object_id": 1, "object_type": 0, "finish_offset_min": 6, "size_row": 1, "size_col": 1},
+    {"id": 1000016, "r": 22, "c": 22, "crop_id": 1016, "field_state": 2, "object_id": 1, "object_type": 0, "finish_offset_min": 6, "size_row": 1, "size_col": 1},
+
+    {"id": 1000017, "r": 16, "c": 5, "crop_id": 0, "field_state": 0, "object_id": 2000, "object_type": 2, "finish_offset_min": 15, "size_row": 1, "size_col": 1},
+    {"id": 1000018, "r": 25, "c": 25, "crop_id": 0, "field_state": 0, "object_id": 1000, "object_type": 1, "finish_offset_min": 15, "size_row": 10, "size_col": 8},
+]
+
 def load_user_save(username=None):
     uname = (username or "Farmer").strip()
     save_file = os.path.join(OFFLINE_DIR, f"savegame_{uname}.json")
@@ -85,12 +128,26 @@ def load_user_save(username=None):
             with open(save_file, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 if data and "farm_tiles" in data:
+                    if len(data.get("farm_tiles", [])) < 18 or data.get("farm_size", 0) < 32:
+                        data["farm_size"] = 32
+                        data["farm_tiles"] = [dict(t) for t in OFFICIAL_STARTING_TILES]
+                        save_user_save(data, uname)
                     return data
         except Exception:
             pass
 
     # 100% Vanilla Starter Farm
     ident = DEFAULT_PLAYER_IDENTITY
+    now_ms = int(time.time() * 1000)
+    starter_tiles = []
+    for t in OFFICIAL_STARTING_TILES:
+        entry = dict(t)
+        if entry.get("field_state") == 2 or entry.get("object_type", 0) != 0:
+            entry["finish_time"] = now_ms + (entry.get("finish_offset_min", 0) * 60000)
+        else:
+            entry["finish_time"] = 0
+        starter_tiles.append(entry)
+
     starter = {
         "username": uname,
         "identity": ident,
@@ -98,16 +155,10 @@ def load_user_save(username=None):
         "gold": 20,
         "xp": 0,
         "level": 1,
+        "farm_size": 32,
         "spin_tickets": 1,
         "money_spin_tickets": 1,
-        "farm_tiles": [
-            {"id": 1000001, "r": 0, "c": 0, "crop_id": 0, "field_state": 1},
-            {"id": 1000002, "r": 0, "c": 1, "crop_id": 0, "field_state": 1},
-            {"id": 1000003, "r": 0, "c": 2, "crop_id": 0, "field_state": 1},
-            {"id": 1000004, "r": 1, "c": 0, "crop_id": 0, "field_state": 1},
-            {"id": 1000005, "r": 1, "c": 1, "crop_id": 0, "field_state": 1},
-            {"id": 1000006, "r": 1, "c": 2, "crop_id": 0, "field_state": 1}
-        ],
+        "farm_tiles": starter_tiles,
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
     }
     save_user_save(starter, uname)
@@ -127,7 +178,7 @@ def save_user_save(save_data, username=None):
         sys.stdout.write(f"❌ [SAVE ERROR] {e}\n")
         return False
 
-def make_starter_tile(tile_id, owner_id_hex, r, c, crop_id=0, field_state=1):
+def make_starter_tile(tile_id, owner_id_hex, r, c, crop_id=0, field_state=1, object_id=1, object_type=0, finish_time=0, size_row=1, size_col=1):
     clean_id = (owner_id_hex[2:] if owner_id_hex.startswith('0x') else owner_id_hex).lower().ljust(64, '0')[:64]
     id_bytes = bytes.fromhex(clean_id)
     b = bytearray()
@@ -135,25 +186,35 @@ def make_starter_tile(tile_id, owner_id_hex, r, c, crop_id=0, field_state=1):
     b.extend(id_bytes)                             # 1: owner_id (32)
     b.extend(struct.pack('<H', r))                 # 2: row (2)
     b.extend(struct.pack('<H', c))                 # 3: col (2)
-    b.extend(struct.pack('<H', 1))                 # 4: object_id (2)
-    b.extend(struct.pack('<B', 0))                 # 5: object_type (1)
+    b.extend(struct.pack('<H', object_id))         # 4: object_id (2)
+    b.extend(struct.pack('<B', object_type))       # 5: object_type (1)
     b.extend(struct.pack('<B', 0))                 # 6: rotation (1)
-    b.extend(struct.pack('<Q', 0))                 # 7: finish_time (8)
+    b.extend(struct.pack('<Q', finish_time))       # 7: finish_time (8)
     b.extend(struct.pack('<B', 0))                 # 8: fertilizer_state (1)
     b.extend(struct.pack('<H', crop_id))           # 9: crop_id (2)
-    b.extend(struct.pack('<B', field_state))       # 10: field_state (1, 1=plowed)
+    b.extend(struct.pack('<B', field_state))       # 10: field_state (1, 1=plowed, 2=seeded)
     b.extend(struct.pack('<B', 0))                 # 11: expansion_level (1)
     b.extend(struct.pack('<?', False))             # 12: has_magic_dust (1)
     b.extend(struct.pack('<I', 0))                 # 13: additional_data (4)
-    b.extend(struct.pack('<B', 1))                 # 14: size_row (1)
-    b.extend(struct.pack('<B', 1))                 # 15: size_col (1)
+    b.extend(struct.pack('<B', size_row))          # 14: size_row (1)
+    b.extend(struct.pack('<B', size_col))          # 15: size_col (1)
     return bytes(b)
 
-def build_starter_farm_tile_packet(req_id, qid, owner_id_hex, tiles=None):
+def build_starter_farm_tile_packet(req_id, qid, owner_id_hex, tiles=None, presence_bytes=None):
     if tiles is None:
+        now_ms = int(time.time() * 1000)
         tiles = [
-            make_starter_tile(t_id, owner_id_hex, r, c)
-            for t_id, (r, c) in enumerate([(0,0), (0,1), (0,2), (1,0), (1,1), (1,2)], start=1000001)
+            make_starter_tile(
+                t['id'], owner_id_hex, t['r'], t['c'],
+                crop_id=t.get('crop_id', 0),
+                field_state=t.get('field_state', 1),
+                object_id=t.get('object_id', 1),
+                object_type=t.get('object_type', 0),
+                finish_time=now_ms + (t.get('finish_offset_min', 0) * 60000) if (t.get('field_state') == 2 or t.get('object_type', 0) != 0) else t.get('finish_time', 0),
+                size_row=t.get('size_row', 1),
+                size_col=t.get('size_col', 1)
+            )
+            for t in OFFICIAL_STARTING_TILES
         ]
     t1_name = b'farm_tile'
     t1 = bytearray()
@@ -175,12 +236,15 @@ def build_starter_farm_tile_packet(req_id, qid, owner_id_hex, tiles=None):
     t3.append(0x00) # format 0 (fixed-width)
     t3.extend(struct.pack('<H', 126)) # row_len = 126
     t3.extend(struct.pack('<I', 126)) # data_len = 126
-    pp_path = os.path.join(OFFLINE_DIR, "player_presence_template_row.bin")
-    if os.path.exists(pp_path):
-        with open(pp_path, 'rb') as f:
-            t3.extend(f.read())
+    if presence_bytes and len(presence_bytes) == 126:
+        t3.extend(presence_bytes)
     else:
-        t3.extend(bytearray(126))
+        pp_path = os.path.join(OFFLINE_DIR, "player_presence_template_row.bin")
+        if os.path.exists(pp_path):
+            with open(pp_path, 'rb') as f:
+                t3.extend(f.read())
+        else:
+            t3.extend(bytearray(126))
 
     dec_pkt = bytearray()
     dec_pkt.append(0x01) # SubscribeApplied tag
@@ -224,6 +288,83 @@ def make_heartbeat_packet():
     pkt.extend(struct.pack('<Q', now_micros - 1000000))
     return bytes(pkt)
 
+def make_resources_row(ident_bytes, spin_tickets=1, money_spin_tickets=1):
+    res_path = os.path.join(OFFLINE_DIR, "resources_template_row.bin")
+    if os.path.exists(res_path):
+        with open(res_path, 'rb') as f:
+            res = bytearray(f.read())
+    else:
+        res = bytearray(147)
+    res[:32] = ident_bytes
+    res[72:76] = struct.pack('<i', int(spin_tickets))
+    res[131:135] = struct.pack('<i', int(money_spin_tickets))
+    return bytes(res)
+
+def make_wallet_row(ident_bytes, money, gold, xp):
+    return ident_bytes + struct.pack('<qqq', int(money), int(gold), int(xp))
+
+def make_player_presence(ident_bytes, username, r=16, c=16, target_r=16, target_c=16, move_time=0):
+    pp_path = os.path.join(OFFLINE_DIR, "player_presence_template_row.bin")
+    if os.path.exists(pp_path):
+        with open(pp_path, 'rb') as f:
+            pp = bytearray(f.read())
+    else:
+        pp = bytearray(126)
+    pp[:32] = ident_bytes
+    pp[32] = 0 # LocationType: ownFarm
+    pp[33:65] = ident_bytes
+    name_bytes = (username or "Farmer").encode('utf-8').ljust(7, b' ')[:7]
+    pp[65:69] = struct.pack('<I', 7)
+    pp[69:76] = name_bytes
+    struct.pack_into('<HHHH', pp, 76, r, c, target_r, target_c)
+    if move_time > 0:
+        struct.pack_into('<QQQ', pp, 84, move_time, 0, move_time + 1000)
+    return bytes(pp)
+
+def build_tag4(tables):
+    if not tables:
+        return b''
+    pkt = bytearray()
+    pkt.append(0x00) # uncompressed
+    pkt.append(0x04) # Tag 4 (TransactionUpdate)
+
+    from collections import defaultdict
+    qs_groups = defaultdict(list)
+    for item in tables:
+        if len(item) == 3:
+            tname, row_len, insert_data = item
+            delete_data = insert_data
+        else:
+            tname, row_len, insert_data, delete_data = item
+        if tname == b'player_presence':
+            qs_groups[1].append((tname, row_len, insert_data, delete_data))
+            qs_groups[3].append((tname, row_len, insert_data, delete_data))
+        elif tname in (b'farm_tile', b'stall_animal'):
+            qs_groups[3].append((tname, row_len, insert_data, delete_data))
+        else:
+            qs_groups[1].append((tname, row_len, insert_data, delete_data))
+
+    pkt.extend(struct.pack('<I', len(qs_groups)))
+    for qs_id, tbl_list in qs_groups.items():
+        pkt.extend(struct.pack('<I', qs_id))
+        pkt.extend(struct.pack('<I', len(tbl_list)))
+        for tname, row_len, insert_data, delete_data in tbl_list:
+            pkt.extend(struct.pack('<I', len(tname)) + tname)
+            pkt.extend(struct.pack('<I', 1))
+            pkt.append(0x00) # TableUpdateRows::PersistentTable
+            # inserts:
+            pkt.append(0x00) # RowSizeHint::FixedSize
+            pkt.extend(struct.pack('<H', row_len))
+            pkt.extend(struct.pack('<I', len(insert_data)))
+            pkt.extend(insert_data)
+            # deletes:
+            pkt.append(0x00) # RowSizeHint::FixedSize
+            pkt.extend(struct.pack('<H', row_len))
+            pkt.extend(struct.pack('<I', len(delete_data)))
+            if delete_data:
+                pkt.extend(delete_data)
+    return bytes(pkt)
+
 def build_tag6(req_id, tables=None):
     if tables is None:
         tables = []
@@ -240,32 +381,46 @@ def build_tag6(req_id, tables=None):
     pkt.append(0x00) # ReducerOutcome::Ok
     pkt.extend(struct.pack('<I', 0)) # retValue: empty byteArray
 
-    # Group tables by querySetId: querySet 3 for farm_tile, stall_animal, player_presence; querySet 1 for everything else
+    # Group tables by querySetId
     from collections import defaultdict
     qs_groups = defaultdict(list)
-    for tname, row_len, rows_data in tables:
-        qs_id = 3 if tname in (b'farm_tile', b'stall_animal', b'player_presence') else 1
-        qs_groups[qs_id].append((tname, row_len, rows_data))
+    for item in tables:
+        if len(item) == 3:
+            tname, row_len, insert_data = item
+            delete_data = insert_data
+        else:
+            tname, row_len, insert_data, delete_data = item
+        if tname == b'player_presence':
+            qs_groups[1].append((tname, row_len, insert_data, delete_data))
+            qs_groups[3].append((tname, row_len, insert_data, delete_data))
+        elif tname in (b'farm_tile', b'stall_animal'):
+            qs_groups[3].append((tname, row_len, insert_data, delete_data))
+        else:
+            qs_groups[1].append((tname, row_len, insert_data, delete_data))
 
     pkt.extend(struct.pack('<I', len(qs_groups))) # querySets.length
     for qs_id, tbl_list in qs_groups.items():
         pkt.extend(struct.pack('<I', qs_id)) # querySetId.id: u32
         pkt.extend(struct.pack('<I', len(tbl_list))) # tables.length
-        for tname, row_len, rows_data in tbl_list:
+        for tname, row_len, insert_data, delete_data in tbl_list:
             pkt.extend(struct.pack('<I', len(tname)) + tname)
             pkt.extend(struct.pack('<I', 1)) # rows.length = 1
             pkt.append(0x00) # TableUpdateRows::PersistentTable
+            # inserts:
             pkt.append(0x00) # RowSizeHint::FixedSize
             pkt.extend(struct.pack('<H', row_len))
-            pkt.extend(struct.pack('<I', len(rows_data)))
-            pkt.extend(rows_data)
-            pkt.append(0x00) # deletes FixedSize
-            pkt.extend(struct.pack('<H', 0))
-            pkt.extend(struct.pack('<I', 0))
+            pkt.extend(struct.pack('<I', len(insert_data)))
+            pkt.extend(insert_data)
+            # deletes:
+            pkt.append(0x00) # RowSizeHint::FixedSize
+            pkt.extend(struct.pack('<H', row_len)) # MUST BE row_len (NEVER 0!)
+            pkt.extend(struct.pack('<I', len(delete_data)))
+            if delete_data:
+                pkt.extend(delete_data)
 
     return bytes(pkt)
 
-def get_user_template(username, money=2500, gold=20, xp=0, level=1, farm_size=6):
+def get_user_template(username, money=2500, gold=20, xp=0, level=1, farm_size=32):
     tmpl_path = os.path.join(OFFLINE_DIR, "official_world_template_modded.bin")
     if not os.path.exists(tmpl_path):
         tmpl_path = os.path.join(OFFLINE_DIR, "official_world_template.bin")
@@ -282,7 +437,8 @@ def get_user_template(username, money=2500, gold=20, xp=0, level=1, farm_size=6)
         dec[pos+31:pos+35] = struct.pack('<I', level)
         dec[pos+35] = 1 # online
         dec[pos+36] = 0 # rank
-        dec[pos+37:pos+39] = struct.pack('<H', farm_size)
+        dec[pos+37] = int(farm_size) & 0xFF # farmSize: u8 (32)
+        dec[pos+38] = 0 # backgroundId: u8 (0)
     return bytearray([0x01]) + brotli.compress(bytes(dec), quality=6)
 
 def pack_ws_frame(payload, opcode=2):
@@ -541,25 +697,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             now = int(time.time())
 
             # 100% Vanilla Starter Save
-            save_data = {
-                "username": username,
-                "identity": ident,
-                "money": 2500,
-                "gold": 20,
-                "xp": 0,
-                "level": 1,
-                "spin_tickets": 1,
-                "money_spin_tickets": 1,
-                "farm_tiles": [
-                    {"id": 1000001, "r": 0, "c": 0, "crop_id": 0, "field_state": 1},
-                    {"id": 1000002, "r": 0, "c": 1, "crop_id": 0, "field_state": 1},
-                    {"id": 1000003, "r": 0, "c": 2, "crop_id": 0, "field_state": 1},
-                    {"id": 1000004, "r": 1, "c": 0, "crop_id": 0, "field_state": 1},
-                    {"id": 1000005, "r": 1, "c": 1, "crop_id": 0, "field_state": 1},
-                    {"id": 1000006, "r": 1, "c": 2, "crop_id": 0, "field_state": 1}
-                ],
-                "created_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-            }
+            save_data = load_user_save(username)
+            save_data["password"] = password
             save_user_save(save_data, username)
 
             # Store in accounts
@@ -941,13 +1080,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             safe_send(pack_ws_frame(bytes(init_data)))
             self.log_message("🌾 [PRIVATE SERVER] S2C #1 InitialConnection gönderildi (440 bayt)")
 
-        res_tmpl_path = os.path.join(OFFLINE_DIR, "resources_template_row.bin")
-        if os.path.exists(res_tmpl_path):
-            with open(res_tmpl_path, 'rb') as f:
-                res_tmpl = f.read()
-        else:
-            res_tmpl = bytearray(147)
-
+        user_presence = make_player_presence(ident_bytes, username, 16, 16, 16, 16, 0)
         spin_counter = 0
 
         stop_heartbeat = False
@@ -990,14 +1123,23 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         gold=user_save.get('gold', 20),
                         xp=user_save.get('xp', 0),
                         level=user_save.get('level', 1),
-                        farm_size=len(user_save.get('farm_tiles', []))
+                        farm_size=user_save.get('farm_size', 32)
                     )
                     send_fragmented_ws(sock, template, chunk_size=4096, lock=ws_lock)
                     tag4_path = os.path.join(OFFLINE_DIR, "player_tag4_template.bin")
                     if os.path.exists(tag4_path):
                         with open(tag4_path, 'rb') as f:
                             safe_send(pack_ws_frame(f.read()))
-                    self.log_message("✓ Query 1 tamamlandı (Dünya Şablonu + Player Tag4 yüklendi)")
+
+                    # Initialize player wallet and spin ticket resources immediately
+                    init_wallet = make_wallet_row(ident_bytes, user_save.get('money', 2500), user_save.get('gold', 20), user_save.get('xp', 0))
+                    init_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 1), user_save.get('money_spin_tickets', 1))
+                    tag4_wallet_res = build_tag4([
+                        (b'player_wallet', 56, init_wallet, init_wallet),
+                        (b'my_resources', 147, init_res, init_res)
+                    ])
+                    safe_send(pack_ws_frame(tag4_wallet_res))
+                    self.log_message("✓ Query 1 tamamlandı (Dünya Şablonu + Cüzdan & Kaynaklar Tag4 yüklendi)")
                     continue
 
                 # Query 2: friend_link
@@ -1013,13 +1155,23 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                 if payload.startswith(b'\x00\x03') or b'farm_tile' in payload:
                     req_id = payload[1:5]
                     qid = payload[5:9]
+                    now_ms = int(time.time() * 1000)
                     tiles_data = [
-                        make_starter_tile(t['id'], user_ident, t['r'], t['c'], t.get('crop_id', 0), t.get('field_state', 1))
+                        make_starter_tile(
+                            t['id'], user_ident, t['r'], t['c'],
+                            crop_id=t.get('crop_id', 0),
+                            field_state=t.get('field_state', 1),
+                            object_id=t.get('object_id', 1),
+                            object_type=t.get('object_type', 0),
+                            finish_time=t.get('finish_time') if t.get('finish_time') else (now_ms + (t.get('finish_offset_min', 0) * 60000) if (t.get('field_state') == 2 or t.get('object_type', 0) != 0) else 0),
+                            size_row=t.get('size_row', 1),
+                            size_col=t.get('size_col', 1)
+                        )
                         for t in user_save.get('farm_tiles', [])
                     ]
-                    farm_pkt = build_starter_farm_tile_packet(req_id, qid, user_ident, tiles_data)
+                    farm_pkt = build_starter_farm_tile_packet(req_id, qid, user_ident, tiles_data, presence_bytes=user_presence)
                     safe_send(pack_ws_frame(farm_pkt))
-                    self.log_message(f"✓ Query 3 tamamlandı ({len(tiles_data)} tarla gönderildi)")
+                    self.log_message(f"✓ Query 3 tamamlandı ({len(tiles_data)} tarla ve obje gönderildi)")
                     continue
 
                 # Reducer Calls (tag 0x03)
@@ -1031,6 +1183,49 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                     args = payload[14+rlen:14+rlen+alen]
                     self.log_message(f"⚡ [REDUCER CALL] {rname} (req_id={req_id}, alen={alen})")
 
+                    # 🚶 PLAYER MOVEMENT REDUCER
+                    if rname == 'move_player':
+                        if len(args) >= 8:
+                            step_count = int.from_bytes(args[:4], 'little')
+                            last_off = 4 + (step_count - 1) * 4
+                            if len(args) >= last_off + 4:
+                                target_r = int.from_bytes(args[last_off:last_off+2], 'little')
+                                target_c = int.from_bytes(args[last_off+2:last_off+4], 'little')
+                                now_ms = int(time.time() * 1000)
+
+                                old_presence = bytes(user_presence)
+                                cur_r, cur_c = struct.unpack('<HH', old_presence[76:80])
+                                dist = max(abs(target_r - cur_r), abs(target_c - cur_c), step_count)
+                                travel_ms = max(500, int((dist / 3.0) * 1000))
+
+                                user_presence = make_player_presence(ident_bytes, username, cur_r, cur_c, target_r, target_c, move_time=now_ms)
+                                self.log_message(f"🚶 Karakter Yürüyor: ({cur_r}, {cur_c}) -> ({target_r}, {target_c}), süre: {travel_ms}ms")
+
+                                tag6_pkt = build_tag6(req_id, [
+                                    (b'player_presence', 126, user_presence, old_presence)
+                                ])
+                                safe_send(pack_ws_frame(tag6_pkt))
+                                continue
+
+                    # 🎁 CLAIM LOGIN REWARD REDUCER
+                    if rname == 'claim_login_reward':
+                        old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                        old_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 1), user_save.get('money_spin_tickets', 1))
+
+                        user_save['spin_tickets'] = user_save.get('spin_tickets', 1) + 1
+                        user_save['money'] = user_save.get('money', 2500) + 100
+                        save_user_save(user_save, username)
+
+                        new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                        new_res = make_resources_row(ident_bytes, user_save['spin_tickets'], user_save['money_spin_tickets'])
+                        self.log_message("🎁 [GÜNLÜK ÖDÜL] 1 Altın Çark Bileti ve 100 Para verildi!")
+                        tag6_pkt = build_tag6(req_id, [
+                            (b'player_wallet', 56, new_wallet, old_wallet),
+                            (b'my_resources', 147, new_res, old_res)
+                        ])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
+
                     # 🎡 WHEEL OF FORTUNE REDUCER: 60% CHANCE FOR 50 GOLD / GOLD TICKET
                     if rname == 'spin_wheel':
                         spin_counter += 1
@@ -1038,18 +1233,19 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         is_gold_wheel = (wheel_type == 1)
                         roll = random.random()
 
+                        old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                        old_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 0), user_save.get('money_spin_tickets', 0))
+
                         if is_gold_wheel:
                             if user_save.get('spin_tickets', 0) > 0:
                                 user_save['spin_tickets'] -= 1
                             if roll < 0.60:
                                 won_gold = 50
                                 won_money = 0
-                                reward_type = 1 # gold
                                 self.log_message(f"🎡🔥 [60% ŞANS TUTTU!] 50 ALTIN KAZANILDI! (Çevirme #{spin_counter}, Roll: {roll:.3f})")
                             else:
                                 won_gold = 0
                                 won_money = 1000
-                                reward_type = 0 # money
                                 self.log_message(f"🎡 [Çark Çevrildi] 1.000 Para kazanıldı (Roll: {roll:.3f})")
                             user_save['gold'] = user_save.get('gold', 20) + won_gold
                             user_save['money'] = user_save.get('money', 2500) + won_money
@@ -1058,26 +1254,21 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 user_save['money_spin_tickets'] -= 1
                             if roll < 0.60:
                                 won_tickets = 1
-                                reward_type = 12 # spinTickets
                                 user_save['spin_tickets'] = user_save.get('spin_tickets', 0) + won_tickets
                                 self.log_message(f"🎡🔥 [60% ŞANS TUTTU!] 1 ALTIN ÇARK BİLETİ KAZANILDI! (Roll: {roll:.3f})")
                             else:
                                 won_money = 500
-                                reward_type = 0
                                 user_save['money'] = user_save.get('money', 2500) + won_money
                                 self.log_message(f"🎡 [Paralı Çark] 500 Para kazanıldı (Roll: {roll:.3f})")
 
                         save_user_save(user_save, username)
 
-                        wallet_row = ident_bytes + struct.pack('<qqq', user_save['money'], user_save['gold'], user_save['xp'])
-                        res_row = bytearray(res_tmpl)
-                        res_row[:32] = ident_bytes
-                        res_row[70:74] = struct.pack('<i', user_save.get('spin_tickets', 0))
-                        res_row[129:133] = struct.pack('<i', user_save.get('money_spin_tickets', 0))
+                        new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                        new_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 0), user_save.get('money_spin_tickets', 0))
 
                         tag6_pkt = build_tag6(req_id, [
-                            (b'player_wallet', 56, wallet_row),
-                            (b'my_resources', 147, bytes(res_row))
+                            (b'player_wallet', 56, new_wallet, old_wallet),
+                            (b'my_resources', 147, new_res, old_res)
                         ])
                         safe_send(pack_ws_frame(tag6_pkt))
                         continue
@@ -1094,6 +1285,9 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             (0, 15000, 0, 6),  # Tier 5: 15000 Money -> 6 Money Tickets
                             (0, 30000, 0, 15), # Tier 6: 30000 Money -> 15 Money Tickets
                         ]
+                        old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                        old_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 0), user_save.get('money_spin_tickets', 0))
+
                         if 0 <= tier < len(TIERS):
                             g_cost, m_cost, g_tix, m_tix = TIERS[tier]
                             if user_save.get('gold', 0) >= g_cost and user_save.get('money', 0) >= m_cost:
@@ -1102,60 +1296,200 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 user_save['spin_tickets'] = user_save.get('spin_tickets', 0) + g_tix
                                 user_save['money_spin_tickets'] = user_save.get('money_spin_tickets', 0) + m_tix
                                 self.log_message(f"🎟️ Bilet Satın Alındı: Tier {tier} (+{g_tix} Altın Bilet, +{m_tix} Para Bilet)")
+
                         save_user_save(user_save, username)
 
-                        wallet_row = ident_bytes + struct.pack('<qqq', user_save['money'], user_save['gold'], user_save['xp'])
-                        res_row = bytearray(res_tmpl)
-                        res_row[:32] = ident_bytes
-                        res_row[70:74] = struct.pack('<i', user_save.get('spin_tickets', 0))
-                        res_row[129:133] = struct.pack('<i', user_save.get('money_spin_tickets', 0))
+                        new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                        new_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 0), user_save.get('money_spin_tickets', 0))
 
                         tag6_pkt = build_tag6(req_id, [
-                            (b'player_wallet', 56, wallet_row),
-                            (b'my_resources', 147, bytes(res_row))
+                            (b'player_wallet', 56, new_wallet, old_wallet),
+                            (b'my_resources', 147, new_res, old_res)
+                        ])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
+
+                    # 🏗️ BUY OBJECT / FIELD REDUCER
+                    if rname == 'buy_object':
+                        if len(args) >= 7:
+                            row = int.from_bytes(args[0:2], 'little')
+                            col = int.from_bytes(args[2:4], 'little')
+                            obj_id = int.from_bytes(args[4:6], 'little')
+                            rot = args[6]
+
+                            old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                            cost_money = 20
+                            obj_type = 0
+                            size_row = 1
+                            size_col = 1
+                            field_st = 1
+                            if obj_id == 1:
+                                cost_money = 20
+                                obj_type = 0
+                                field_st = 1
+                            elif 1000 <= obj_id < 2000:
+                                obj_type = 1 # tree
+                                cost_money = 200
+                                size_row = 10
+                                size_col = 8
+                                field_st = 0
+                            elif 2000 <= obj_id < 3000:
+                                obj_type = 2 # animal
+                                cost_money = 250
+                                size_row = 1
+                                size_col = 1
+                                field_st = 0
+
+                            user_save['money'] = max(0, user_save.get('money', 2500) - cost_money)
+                            new_id = 1000000 + len(user_save.get('farm_tiles', [])) + 1
+                            new_tile = {
+                                "id": new_id, "r": row, "c": col,
+                                "crop_id": 0, "field_state": field_st,
+                                "object_id": obj_id, "object_type": obj_type,
+                                "size_row": size_row, "size_col": size_col,
+                                "finish_time": 0
+                            }
+                            user_save['farm_tiles'].append(new_tile)
+                            save_user_save(user_save, username)
+
+                            tile_bytes = make_starter_tile(
+                                new_id, user_ident, row, col,
+                                crop_id=0, field_state=field_st,
+                                object_id=obj_id, object_type=obj_type,
+                                finish_time=0, size_row=size_row, size_col=size_col
+                            )
+                            new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                            self.log_message(f"🏗️ Obje Satın Alındı: ({row}, {col}), Obje {obj_id} (-{cost_money} Para)")
+
+                            tag6_pkt = build_tag6(req_id, [
+                                (b'farm_tile', 68, tile_bytes, b''),
+                                (b'player_wallet', 56, new_wallet, old_wallet)
+                            ])
+                            safe_send(pack_ws_frame(tag6_pkt))
+                            continue
+
+                    # 🏞️ EXPAND FARM REDUCER
+                    if rname == 'expand_farm':
+                        target_size = args[0] if len(args) > 0 else 40
+                        use_gold = bool(args[1]) if len(args) > 1 else False
+                        logical_size = target_size // 4
+
+                        exp_cfg = next((e for e in EXPANSIONS_CONFIG if e['farm_size'] == logical_size and (e['cost_gold'] > 0) == use_gold), None)
+                        cost_m = exp_cfg.get('cost_money', 0) if exp_cfg else 0
+                        cost_g = exp_cfg.get('cost_gold', 0) if exp_cfg else 0
+                        exp_xp = exp_cfg.get('xp', 100) if exp_cfg else 100
+
+                        old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                        user_save['farm_size'] = target_size
+                        user_save['money'] = max(0, user_save.get('money', 2500) - cost_m)
+                        user_save['gold'] = max(0, user_save.get('gold', 20) - cost_g)
+                        user_save['xp'] = user_save.get('xp', 0) + exp_xp
+
+                        for t in user_save.get('farm_tiles', []):
+                            t['r'] = t.get('r', 0) + 8
+
+                        save_user_save(user_save, username)
+                        new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                        self.log_message(f"🏞️ Çiftlik Genişletildi: Hedef Boyut {target_size} (+{exp_xp} XP)")
+
+                        tag6_pkt = build_tag6(req_id, [
+                            (b'player_wallet', 56, new_wallet, old_wallet)
                         ])
                         safe_send(pack_ws_frame(tag6_pkt))
                         continue
 
                     # 🌱 FARMING ACTIONS: queue_farm_action_v_2, plow, sow, harvest
-                    if 'farm_action' in rname or 'plow' in rname or 'sow' in rname or 'harvest' in rname:
-                        if len(args) >= 6:
+                    if any(x in rname for x in ('farm_action', 'plow', 'sow', 'harvest')):
+                        act_type = 0 # 0=plow, 1=sow, 2=harvest
+                        r = 0
+                        c = 0
+                        crop = 0
+                        if 'sow' in rname:
+                            act_type = 1
+                            r = int.from_bytes(args[0:2], 'little')
+                            c = int.from_bytes(args[2:4], 'little')
+                            crop = int.from_bytes(args[4:6], 'little') if len(args) >= 6 else 0
+                        elif 'plow' in rname:
+                            act_type = 0
+                            r = int.from_bytes(args[0:2], 'little')
+                            c = int.from_bytes(args[2:4], 'little')
+                        elif 'harvest' in rname:
+                            act_type = 2
+                            r = int.from_bytes(args[0:2], 'little')
+                            c = int.from_bytes(args[2:4], 'little')
+                        elif len(args) >= 5:
                             act_type = args[0]
                             r = int.from_bytes(args[1:3], 'little')
                             c = int.from_bytes(args[3:5], 'little')
                             crop = int.from_bytes(args[5:7], 'little') if len(args) >= 7 else 0
-                            target_tile = next((t for t in user_save.get('farm_tiles', []) if t['r'] == r and t['c'] == c), None)
-                            if not target_tile:
-                                new_id = 1000001 + len(user_save.get('farm_tiles', []))
-                                target_tile = {'id': new_id, 'r': r, 'c': c, 'crop_id': 0, 'field_state': 1}
-                                user_save['farm_tiles'].append(target_tile)
 
-                            if act_type == 1: # sow
-                                target_tile['field_state'] = 2
-                                target_tile['crop_id'] = crop
-                                self.log_message(f"🌱 Tohum ekildi: Tarla ({r},{c}), Ürün {crop}")
-                            elif act_type == 2: # harvest
-                                target_tile['field_state'] = 0
-                                target_tile['crop_id'] = 0
-                                user_save['xp'] = user_save.get('xp', 0) + 25
-                                user_save['money'] = user_save.get('money', 2500) + 120
-                                if user_save['xp'] >= user_save['level'] * 100:
-                                    user_save['level'] += 1
-                                    self.log_message(f"🎉 TEBRİKLER! Seviye Atlandı: Seviye {user_save['level']}!")
-                                self.log_message(f"🌾 Hasat yapıldı: Tarla ({r},{c}) (+25 XP, +120 Para)")
-                            elif act_type == 0: # plow
-                                target_tile['field_state'] = 1
-                                self.log_message(f"🚜 Tarla sürüldü: ({r},{c})")
+                        target_tile = next((t for t in user_save.get('farm_tiles', []) if t['r'] == r and t['c'] == c), None)
+                        if not target_tile:
+                            new_id = 1000000 + len(user_save.get('farm_tiles', [])) + 1
+                            target_tile = {'id': new_id, 'r': r, 'c': c, 'crop_id': 0, 'field_state': 1, 'object_id': 1, 'object_type': 0, 'finish_time': 0}
+                            user_save['farm_tiles'].append(target_tile)
 
-                            save_user_save(user_save, username)
-                            tile_bytes = make_starter_tile(target_tile['id'], user_ident, r, c, target_tile.get('crop_id', 0), target_tile.get('field_state', 1))
-                            wallet_row = ident_bytes + struct.pack('<qqq', user_save['money'], user_save['gold'], user_save['xp'])
-                            tag6_pkt = build_tag6(req_id, [
-                                (b'farm_tile', 68, tile_bytes),
-                                (b'player_wallet', 56, wallet_row)
-                            ])
-                            safe_send(pack_ws_frame(tag6_pkt))
-                            continue
+                        old_tile_bytes = make_starter_tile(
+                            target_tile['id'], user_ident, r, c,
+                            crop_id=target_tile.get('crop_id', 0),
+                            field_state=target_tile.get('field_state', 1),
+                            object_id=target_tile.get('object_id', 1),
+                            object_type=target_tile.get('object_type', 0),
+                            finish_time=target_tile.get('finish_time', 0),
+                            size_row=target_tile.get('size_row', 1),
+                            size_col=target_tile.get('size_col', 1)
+                        )
+                        old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+
+                        now_ms = int(time.time() * 1000)
+                        if act_type == 1: # sow
+                            target_tile['field_state'] = 2
+                            target_tile['crop_id'] = crop
+                            crop_cfg = CROPS_BY_ID.get(crop, {})
+                            grow_min = crop_cfg.get('grow_time_minutes', 5)
+                            seed_cost = crop_cfg.get('cost_money', 0)
+                            finish_time = now_ms + (grow_min * 60 * 1000)
+                            target_tile['finish_time'] = finish_time
+                            user_save['money'] = max(0, user_save.get('money', 2500) - seed_cost)
+                            self.log_message(f"🌱 Tohum ekildi: Tarla ({r},{c}), Ürün {crop} (Büyüme: {grow_min} dk, Bitiş: {time.strftime('%H:%M:%S', time.localtime(finish_time/1000))})")
+                        elif act_type == 2: # harvest
+                            crop_id = target_tile.get('crop_id', 0)
+                            crop_cfg = CROPS_BY_ID.get(crop_id, {})
+                            h_money = crop_cfg.get('harvest_money', 25)
+                            h_xp = crop_cfg.get('harvest_xp', 5)
+                            user_save['xp'] = user_save.get('xp', 0) + h_xp
+                            user_save['money'] = user_save.get('money', 2500) + h_money
+                            target_tile['field_state'] = 0
+                            target_tile['crop_id'] = 0
+                            target_tile['finish_time'] = 0
+                            if user_save['xp'] >= user_save['level'] * 100:
+                                user_save['level'] += 1
+                                self.log_message(f"🎉 TEBRİKLER! Seviye Atlandı: Seviye {user_save['level']}!")
+                            self.log_message(f"🌾 Hasat yapıldı: Tarla ({r},{c}) (+{h_xp} XP, +{h_money} Para)")
+                        elif act_type == 0: # plow
+                            target_tile['field_state'] = 1
+                            target_tile['crop_id'] = 0
+                            target_tile['finish_time'] = 0
+                            self.log_message(f"🚜 Tarla sürüldü: ({r},{c})")
+
+                        save_user_save(user_save, username)
+                        new_tile_bytes = make_starter_tile(
+                            target_tile['id'], user_ident, r, c,
+                            crop_id=target_tile.get('crop_id', 0),
+                            field_state=target_tile.get('field_state', 1),
+                            object_id=target_tile.get('object_id', 1),
+                            object_type=target_tile.get('object_type', 0),
+                            finish_time=target_tile.get('finish_time', 0),
+                            size_row=target_tile.get('size_row', 1),
+                            size_col=target_tile.get('size_col', 1)
+                        )
+                        new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                        tag6_pkt = build_tag6(req_id, [
+                            (b'farm_tile', 68, new_tile_bytes, old_tile_bytes),
+                            (b'player_wallet', 56, new_wallet, old_wallet)
+                        ])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
 
                     # Default acknowledgment for all other reducers
                     tag6_pkt = build_tag6(req_id, [])

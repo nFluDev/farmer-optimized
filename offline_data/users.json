@@ -1,14 +1,8 @@
 {
-  "test": {
-    "username": "test",
-    "password": "test",
-    "identity": "0xc200403eb0d599fb2eb0493f00aab106f4c7c935e3ff7b14b0e957010303e153",
-    "createdAt": "2026-10-26 15:48:53"
-  },
-  "tst": {
-    "username": "tst",
-    "password": "tst",
-    "identity": "0xc2000565862fa2e1d5d60639287b380170c5d6f1070015dd66e92b9ddba07f02",
-    "createdAt": "2026-10-26 15:56:56"
+  "noxaren": {
+    "username": "Noxaren",
+    "password": "Stann5192",
+    "identity": "0xc20022652341f5e30b5cd56bd942defc270baf4eaff4e8b882f67a741f31b822",
+    "createdAt": "2026-10-26 17:23:38"
   }
 }
