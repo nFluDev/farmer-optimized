@@ -1678,6 +1678,9 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
         last_move_at = int(time.time() * 1000)
         estimated_arrival_at = last_move_at
         spin_counter = 0
+        # Store Query 3 req_id/qid for farm tile resyncs (leave_marketplace)
+        q3_req_id = b'\x00\x00\x00\x03'
+        q3_qid = b'\x03\x00\x00\x00'
 
         stop_heartbeat = False
         def heartbeat_worker():
@@ -1800,6 +1803,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                 if payload.startswith(b'\x00\x03') or b'farm_tile' in payload:
                     req_id = payload[1:5]
                     qid = payload[5:9]
+                    q3_req_id = req_id  # save for later resync (leave_marketplace)
+                    q3_qid = qid
                     now_ms = int(time.time() * 1000)
                     tiles_data = [
                         make_starter_tile(
@@ -3049,6 +3054,29 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             (b'player_presence', 126, user_presence, old_presence)
                         ])
                         safe_send(pack_ws_frame(tag6_pkt))
+
+                        # 🔄 Farm tile resync: SubscribeApplied ile tüm tile'ları client'a fresh gönder
+                        # Bu, expand_farm sonrası multiplicity sorununu ortadan kaldırır (F5 etkisi)
+                        now_ms = int(time.time() * 1000)
+                        resync_tiles = [
+                            make_starter_tile(
+                                t['id'], ident_bytes, t['r'], t['c'],
+                                crop_id=t.get('crop_id', 0),
+                                field_state=t.get('field_state', 1),
+                                object_id=t.get('object_id', 1),
+                                object_type=t.get('object_type', 0),
+                                finish_time=t.get('finish_time') if t.get('finish_time') else (now_ms + (t.get('finish_offset_min', 0) * 60000) if (t.get('field_state') == 2 or t.get('object_type', 0) != 0) else 0),
+                                size_row=t.get('size_row', 1),
+                                size_col=t.get('size_col', 1),
+                                fertilizer_state=t.get('fertilizer_state', 0),
+                                has_magic_dust=t.get('has_magic_dust', False),
+                                rotation=t.get('rotation', 0)
+                            )
+                            for t in user_save.get('farm_tiles', [])
+                        ]
+                        resync_pkt = build_starter_farm_tile_packet(q3_req_id, q3_qid, ident_bytes, resync_tiles, presence_bytes=user_presence)
+                        safe_send(pack_ws_frame(resync_pkt))
+                        self.log_message(f"🔄 [RESYNC] Çiftliğe dönüş: {len(resync_tiles)} tile fresh gönderildi")
                         continue
 
                     # 🌱 FARMING ACTIONS: queue_farm_action_v2, plow, sow, harvest, fertilize, feed
