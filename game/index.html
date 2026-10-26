@@ -2079,19 +2079,120 @@
     });
 
     // ========================================================
-    // 10. AFK KORUYUCU & SUNUCU CANLILIK KONTROLÜ
+    // 10. BROWSER LANGUAGE & UI LOCALIZATION (EN / TR)
     // ========================================================
-    async function checkKeepAlive() {
-      try {
-        await fetch('/game/spacetimedb/v1/database/ventrue-farmer-db/sql', {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain' },
-          body: 'SELECT crop_id FROM crop_config LIMIT 1'
-        });
-      } catch(e) {}
+    const browserLang = (navigator.languages && navigator.languages.length ? navigator.languages[0] : navigator.language || 'en').toLowerCase();
+    const isEn = browserLang.startsWith('en') || (!browserLang.startsWith('tr') && !browserLang.startsWith('de'));
+
+    if (isEn) {
+      document.title = "Farmer Reborn - Private Server";
+
+      // Top HUD buttons
+      const qp = document.getElementById('quickProfitBtn');
+      if (qp) { qp.textContent = '📊 Crops'; qp.title = 'Profit & Crops Guide'; }
+      const qnp = document.getElementById('quickNotepadBtn');
+      if (qnp) qnp.title = 'Notepad';
+      const qm = document.getElementById('quickMuteBtn');
+      if (qm) qm.title = 'Mute/Unmute Audio';
+      const os = document.getElementById('openSettingsBtn');
+      if (os) { os.textContent = '⚙️ Settings'; os.title = 'Game Settings Menu'; }
+
+      // Login/Register Modal
+      const modalH3 = document.querySelector('#accountModal h3');
+      if (modalH3) modalH3.textContent = '🌾 Farm Account & Login';
+      const actTitle = document.querySelector('#authCurrentStatus div > div');
+      if (actTitle && actTitle.childNodes[0]) actTitle.childNodes[0].textContent = '🌾 Active Farm: ';
+      const btnLogout = document.querySelector('#authCurrentStatus button');
+      if (btnLogout) btnLogout.textContent = '🚪 Log Out';
+
+      const tL = document.getElementById('tabBtnLogin');
+      if (tL) tL.textContent = '🚀 Log In';
+      const tR = document.getElementById('tabBtnRegister');
+      if (tR) tR.textContent = '🌱 New Account';
+
+      const pLogin = document.querySelector('#authLoginForm > p');
+      if (pLogin) pLogin.textContent = 'Enter your username and password to connect to your farm:';
+      const lblLoginUser = document.querySelector('#authLoginForm label');
+      if (lblLoginUser) lblLoginUser.textContent = 'Username:';
+      const lblLoginPass = document.querySelectorAll('#authLoginForm label')[1];
+      if (lblLoginPass) lblLoginPass.textContent = 'Password:';
+      const alu = document.getElementById('authLoginUser');
+      if (alu) alu.placeholder = 'Username';
+      const alp = document.getElementById('authLoginPass');
+      if (alp) alp.placeholder = 'Password';
+      const bL = document.getElementById('btnDoLogin');
+      if (bL) bL.textContent = '🚀 Log In';
+
+      const pReg = document.querySelector('#authRegisterForm > p');
+      if (pReg) pReg.textContent = 'Choose a username and password. Your 100% vanilla farm will be created instantly:';
+      const lblRegUser = document.querySelector('#authRegisterForm label');
+      if (lblRegUser) lblRegUser.textContent = 'Username:';
+      const lblRegPass = document.querySelectorAll('#authRegisterForm label')[1];
+      if (lblRegPass) lblRegPass.textContent = 'Password:';
+      const aru = document.getElementById('authRegUser');
+      if (aru) aru.placeholder = 'Username';
+      const arp = document.getElementById('authRegPass');
+      if (arp) arp.placeholder = 'Password';
+      const bR = document.getElementById('btnDoRegister');
+      if (bR) bR.textContent = '🌱 Register & Start';
+
+      const divSwitchReg = document.querySelector('#authLoginForm > div:last-child');
+      if (divSwitchReg) {
+        divSwitchReg.innerHTML = 'Don\'t have an account? <a href="#" id="linkSwitchToRegister" style="color:#9fe659; font-weight:bold; text-decoration:underline;">Create a new farm here</a>';
+      }
+      const divSwitchLogin = document.querySelector('#authRegisterForm > div:last-child');
+      if (divSwitchLogin) {
+        divSwitchLogin.innerHTML = 'Already have an account? <a href="#" id="linkSwitchToLogin" style="color:#9fe659; font-weight:bold; text-decoration:underline;">Log In</a>';
+      }
+
+      const savedTitle = document.querySelector('#savedAccountsSection > div');
+      if (savedTitle) savedTitle.textContent = '💾 Saved Accounts on this Device:';
+
+      // Settings Modal
+      const setH2 = document.querySelector('#settingsModal h2');
+      if (setH2) setH2.textContent = '⚙️ Farm & Client Settings';
+      const secTitles = document.querySelectorAll('#settingsModal .settings-section-title');
+      if (secTitles[0]) secTitles[0].textContent = '🔍 Camera & Zoom';
+      if (secTitles[1]) secTitles[1].textContent = '🖥️ Display & Performance';
+      if (secTitles[2]) secTitles[2].textContent = '🔊 Audio & Ambience';
+      if (secTitles[3]) secTitles[3].textContent = '🛠️ Tools & Account';
+      if (secTitles[4]) secTitles[4].textContent = '🖱️ Controls';
+
+      const setRows = document.querySelectorAll('#settingsModal .settings-row > span');
+      if (setRows[0]) setRows[0].textContent = 'Camera Zoom Controls:';
+      if (setRows[1]) setRows[1].textContent = 'Display Sharpness / DPR:';
+      if (setRows[2]) setRows[2].textContent = 'Aspect Ratio:';
+      if (setRows[3]) setRows[3].textContent = 'Fullscreen:';
+      if (setRows[4]) setRows[4].textContent = 'Game Audio:';
+      if (setRows[5]) setRows[5].textContent = 'Farm Ambient Music:';
+      if (setRows[6]) setRows[6].textContent = 'Crops Profitability Guide:';
+      if (setRows[7]) setRows[7].textContent = 'Notepad:';
+      if (setRows[8]) setRows[8].textContent = 'Active Farm Account:';
+
+      const zIn = document.getElementById('zoomInBtn');
+      if (zIn) zIn.textContent = '🔍+ Zoom In';
+      const zOut = document.getElementById('zoomOutBtn');
+      if (zOut) zOut.textContent = '🔍- Zoom Out';
+      const zReset = document.getElementById('resetZoomBtn');
+      if (zReset) zReset.textContent = '🎯 Reset (R)';
+
+      const fsBtn = document.getElementById('fullscreenBtn');
+      if (fsBtn) fsBtn.textContent = '⛶ Go Fullscreen';
+      const aspBtn = document.getElementById('aspectBtn');
+      if (aspBtn) aspBtn.textContent = 'FREE SIZE';
+
+      // Notepad
+      const npHeader = document.querySelector('#notepad-header > span');
+      if (npHeader) npHeader.textContent = '📝 Farmer Notepad';
+      const npTextarea = document.getElementById('notepad-textarea');
+      if (npTextarea) npTextarea.placeholder = 'Crop plans, trading notes... (Auto-saved)';
+
+      // Loading overlay
+      const loadSub = document.querySelector('.loader-subtitle');
+      if (loadSub) loadSub.textContent = 'Starting game engine...';
+      const loadMsg = document.getElementById('status-msg');
+      if (loadMsg) loadMsg.textContent = 'Loading game files from local disk...';
     }
-    setInterval(checkKeepAlive, 45000);
-    checkKeepAlive();
 
     // ========================================================
     // 11. DEDICATED AUTH & REGISTRATION SYSTEM
@@ -2136,7 +2237,7 @@
           if (authCurrentUserName) authCurrentUserName.textContent = activeUser;
         }
       } else {
-        if (hudAuthUser) hudAuthUser.textContent = 'Giriş / Kayıt';
+        if (hudAuthUser) hudAuthUser.textContent = isEn ? 'Login / Register' : 'Giriş / Kayıt';
         if (authCurrentStatus) authCurrentStatus.style.display = 'none';
       }
     }
@@ -2161,13 +2262,20 @@
 
     if (tabBtnLogin) tabBtnLogin.addEventListener('click', showLoginTab);
     if (tabBtnRegister) tabBtnRegister.addEventListener('click', showRegisterTab);
-    if (linkSwitchToRegister) linkSwitchToRegister.addEventListener('click', (e) => { e.preventDefault(); showRegisterTab(); });
-    if (linkSwitchToLogin) linkSwitchToLogin.addEventListener('click', (e) => { e.preventDefault(); showLoginTab(); });
+    document.addEventListener('click', (e) => {
+      if (e.target && e.target.id === 'linkSwitchToRegister') {
+        e.preventDefault();
+        showRegisterTab();
+      } else if (e.target && e.target.id === 'linkSwitchToLogin') {
+        e.preventDefault();
+        showLoginTab();
+      }
+    });
 
     window.logoutCurrentAccount = function() {
       localStorage.removeItem('vp_website_session');
       localStorage.removeItem('farmer_last_user');
-      showToast('👋 Başarıyla çıkış yapıldı! Yeniden başlatılıyor...');
+      showToast(isEn ? '👋 Successfully logged out! Restarting...' : '👋 Başarıyla çıkış yapıldı! Yeniden başlatılıyor...');
       setTimeout(() => location.reload(), 400);
     };
 
@@ -2199,10 +2307,10 @@
       const user = authLoginUser.value.trim();
       const pass = authLoginPass.value.trim();
       if (!user || !pass) {
-        authLoginFeedback.innerHTML = '<span style="color:#ff6b6b; font-weight:bold;">⚠️ Kullanıcı adı ve şifre zorunludur.</span>';
+        authLoginFeedback.innerHTML = `<span style="color:#ff6b6b; font-weight:bold;">⚠️ ${isEn ? 'Username and password are required.' : 'Kullanıcı adı ve şifre zorunludur.'}</span>`;
         return;
       }
-      authLoginFeedback.innerHTML = '<span style="color:#ffd166;">⏳ Doğrulanıyor...</span>';
+      authLoginFeedback.innerHTML = `<span style="color:#ffd166;">⏳ ${isEn ? 'Verifying...' : 'Doğrulanıyor...'}</span>`;
       try {
         const res = await fetch('/game/api/auth/login', {
           method: 'POST',
@@ -2211,14 +2319,14 @@
         });
         const data = await res.json();
         if (res.ok && data && data.idToken) {
-          authLoginFeedback.innerHTML = '<span style="color:#69db7c; font-weight:bold;">✅ Giriş başarılı! Çiftlik yükleniyor...</span>';
+          authLoginFeedback.innerHTML = `<span style="color:#69db7c; font-weight:bold;">✅ ${isEn ? 'Login successful! Loading farm...' : 'Giriş başarılı! Çiftlik yükleniyor...'}</span>`;
           saveUserSession(data.username || user, pass, data);
           setTimeout(() => location.reload(), 500);
         } else {
-          authLoginFeedback.innerHTML = `<span style="color:#ff6b6b; font-weight:bold;">❌ ${data.message || 'Hatalı kullanıcı adı veya şifre!'}</span>`;
+          authLoginFeedback.innerHTML = `<span style="color:#ff6b6b; font-weight:bold;">❌ ${data.message || (isEn ? 'Invalid username or password!' : 'Hatalı kullanıcı adı veya şifre!')}</span>`;
         }
       } catch(err) {
-        authLoginFeedback.innerHTML = `<span style="color:#ff6b6b; font-weight:bold;">❌ Bağlantı hatası: ${err.message}</span>`;
+        authLoginFeedback.innerHTML = `<span style="color:#ff6b6b; font-weight:bold;">❌ ${isEn ? 'Connection error' : 'Bağlantı hatası'}: ${err.message}</span>`;
       }
     }
 
@@ -2226,29 +2334,29 @@
       const user = authRegUser.value.trim();
       const pass = authRegPass.value.trim();
       if (!user || !pass) {
-        authRegFeedback.innerHTML = '<span style="color:#ff6b6b; font-weight:bold;">⚠️ Kullanıcı adı ve şifre zorunludur.</span>';
+        authRegFeedback.innerHTML = `<span style="color:#ff6b6b; font-weight:bold;">⚠️ ${isEn ? 'Username and password are required.' : 'Kullanıcı adı ve şifre zorunludur.'}</span>`;
         return;
       }
-      authRegFeedback.innerHTML = '<span style="color:#ffd166;">⏳ Çiftlik oluşturuluyor...</span>';
+      authRegFeedback.innerHTML = `<span style="color:#ffd166;">⏳ ${isEn ? 'Creating farm...' : 'Çiftlik oluşturuluyor...'}</span>`;
       try {
         const res = await fetch('/game/api/auth/register', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: user, password: pass })
+          body: JSON.stringify({ username: user, password: pass, language: isEn ? 0 : 7 })
         });
         const data = await res.json();
         if (res.ok && data && data.idToken) {
-          authRegFeedback.innerHTML = '<span style="color:#69db7c; font-weight:bold;">🎉 Vanilla çiftliğiniz açıldı! Başlatılıyor...</span>';
+          authRegFeedback.innerHTML = `<span style="color:#69db7c; font-weight:bold;">🎉 ${isEn ? 'Your vanilla farm has been created! Starting...' : '🎉 Vanilla çiftliğiniz açıldı! Başlatılıyor...'}</span>`;
           saveUserSession(data.username || user, pass, data);
           setTimeout(() => location.reload(), 500);
         } else {
-          authRegFeedback.innerHTML = `<span style="color:#ff6b6b; font-weight:bold;">❌ ${data.message || 'Bu kullanıcı adı zaten alınmış!'}</span>`;
+          authRegFeedback.innerHTML = `<span style="color:#ff6b6b; font-weight:bold;">❌ ${data.message || (isEn ? 'Username already taken!' : 'Bu kullanıcı adı zaten alınmış!')}</span>`;
           if (data.message && data.message.includes('alınmış')) {
             authLoginUser.value = user;
           }
         }
       } catch(err) {
-        authRegFeedback.innerHTML = `<span style="color:#ff6b6b; font-weight:bold;">❌ Sunucu hatası: ${err.message}</span>`;
+        authRegFeedback.innerHTML = `<span style="color:#ff6b6b; font-weight:bold;">❌ ${isEn ? 'Server error' : 'Sunucu hatası'}: ${err.message}</span>`;
       }
     }
 
@@ -2287,10 +2395,10 @@
         item.innerHTML = `
           <div style="display:flex; align-items:center;">
             <span>🌾 <strong>${acc.username}</strong></span>
-            ${acc.isDefault ? '<span class="account-badge-default">AKTİF</span>' : ''}
+            ${acc.isDefault ? `<span class="account-badge-default">${isEn ? 'ACTIVE' : 'AKTİF'}</span>` : ''}
           </div>
           <div style="display:flex; gap:6px;">
-            <button class="btn-action" style="padding:3px 8px; font-size:11px; background:#2e7d32;" onclick="loginWithAccount(${idx})">🚀 Giriş Yap</button>
+            <button class="btn-action" style="padding:3px 8px; font-size:11px; background:#2e7d32;" onclick="loginWithAccount(${idx})">🚀 ${isEn ? 'Log In' : 'Giriş Yap'}</button>
           </div>
         `;
         accountsList.appendChild(item);

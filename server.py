@@ -232,6 +232,23 @@ def load_user_save(username=None):
         "xp": 0,
         "level": 1,
         "farm_size": 32,
+        "language": 0,
+        "status_visible": True,
+        "user_settings": {
+            "sound_enabled": True,
+            "music_enabled": True,
+            "sound_volume": 1.0,
+            "music_volume": 1.0,
+            "join_msg_visible": True,
+            "block_friend_requests": False,
+            "block_ranking_visit": False,
+            "tree_transparent": False,
+            "building_transparent": False,
+            "decoration_transparent": False,
+            "animation_off": False,
+            "work_tools_default": 0,
+            "chat_translation": False
+        },
         "spin_tickets": 0,
         "money_spin_tickets": 0,
         "fuel": 1000,
@@ -558,7 +575,7 @@ def generate_random_quest(quest_id, slot, level=1):
         "expires_at": 0
     }
 
-def make_player_row(ident_bytes, player_id=28751, nickname="Farmer", money=2500, gold=20, xp=0, level=1, online=True, rank=3, farm_size=32, background_id=0):
+def make_player_row(ident_bytes, player_id=28751, nickname="Farmer", money=2500, gold=20, xp=0, level=1, online=True, rank=3, farm_size=32, background_id=0, language=0, status_visible=True):
     b = bytearray()
     b.extend(ident_bytes)
     b.extend(struct.pack('<Q', int(player_id)))
@@ -574,11 +591,11 @@ def make_player_row(ident_bytes, player_id=28751, nickname="Farmer", money=2500,
     b.append(int(farm_size) & 0xFF)
     b.append(int(background_id) & 0xFF)
     b.append(0) # hasBoughtGold
-    b.append(1) # statusVisible
+    b.append(1 if status_visible else 0) # statusVisible
     b.extend(struct.pack('<I', 0)) # friendCount
     b.extend(struct.pack('<i', 0)) # giftsSent
     b.extend(struct.pack('<i', 0)) # giftsReceived
-    b.append(7) # language
+    b.append(int(language) & 0xFF) # language (0=EN, 1=DE, 7=TR, etc.)
     now_micros = int(time.time() * 1000000)
     b.extend(struct.pack('<Q', now_micros)) # lastSeenAt
     b.extend(struct.pack('<Q', now_micros)) # createdAt
@@ -599,8 +616,62 @@ def make_player_full_row(ident_bytes, user_save, farm_size=None):
         online=True,
         rank=user_save.get('rank', 3),
         farm_size=farm_size,
-        background_id=user_save.get('background_id', 0)
+        background_id=user_save.get('background_id', 0),
+        language=user_save.get('language', 0),
+        status_visible=user_save.get('status_visible', True)
     )
+
+def make_player_settings_row(ident_bytes, user_save):
+    st = user_save.get('user_settings')
+    if not isinstance(st, dict):
+        st = {}
+
+    prefix = st.get('prefix', '')
+    badge_name = st.get('badge_name', '')
+    ignore_list = st.get('ignore_list', '')
+    join_msg = st.get('join_msg_visible', True)
+    block_fr = st.get('block_friend_requests', False)
+    block_rank = st.get('block_ranking_visit', False)
+    sound_enabled = st.get('sound_enabled', True)
+    music_enabled = st.get('music_enabled', True)
+    free_skin = st.get('free_skin_change', False)
+    tree_trans = st.get('tree_transparent', False)
+    bld_trans = st.get('building_transparent', False)
+    dec_trans = st.get('decoration_transparent', False)
+    anim_off = st.get('animation_off', False)
+    bg_id = user_save.get('background_id', 0)
+    last_chat = st.get('last_chat_time', 0)
+    last_whisper = st.get('last_whisper_from', '')
+    sound_vol = float(st.get('sound_volume', 1.0))
+    music_vol = float(st.get('music_volume', 1.0))
+    last_report = st.get('last_report_time', 0)
+    work_tools = st.get('work_tools_default', 0)
+    chat_trans = st.get('chat_translation', False)
+
+    b = bytearray()
+    b.extend(ident_bytes)                                                # 0: identity (32B)
+    b.extend(struct.pack('<I', len(prefix)) + prefix.encode('utf-8'))    # 1: prefix
+    b.extend(struct.pack('<I', len(badge_name)) + badge_name.encode('utf-8')) # 2: badgeName
+    b.extend(struct.pack('<I', len(ignore_list)) + ignore_list.encode('utf-8')) # 3: ignoreList
+    b.append(1 if join_msg else 0)                                      # 4: joinMsgVisible
+    b.append(1 if block_fr else 0)                                      # 5: blockFriendRequests
+    b.append(1 if block_rank else 0)                                    # 6: blockRankingVisit
+    b.append(1 if sound_enabled else 0)                                  # 7: soundEnabled
+    b.append(1 if music_enabled else 0)                                  # 8: musicEnabled
+    b.append(1 if free_skin else 0)                                      # 9: freeSkinChange
+    b.append(1 if tree_trans else 0)                                     # 10: treeTransparent
+    b.append(1 if bld_trans else 0)                                      # 11: buildingTransparent
+    b.append(1 if dec_trans else 0)                                      # 12: decorationTransparent
+    b.append(1 if anim_off else 0)                                       # 13: animationOff
+    b.append(int(bg_id) & 0xFF)                                          # 14: background
+    b.extend(struct.pack('<Q', int(last_chat)))                          # 15: lastChatTime
+    b.extend(struct.pack('<I', len(last_whisper)) + last_whisper.encode('utf-8')) # 16: lastWhisperFrom
+    b.extend(struct.pack('<f', sound_vol))                               # 17: soundVolume
+    b.extend(struct.pack('<f', music_vol))                               # 18: musicVolume
+    b.extend(struct.pack('<Q', int(last_report)))                        # 19: lastReportTime
+    b.append(int(work_tools) & 0xFF)                                     # 20: workToolsDefault
+    b.append(1 if chat_trans else 0)                                     # 21: chatTranslation
+    return bytes(b)
 
 def encode_bsatn_row_list(chunks, explicit_offsets=None):
     """Encodes a list of byte chunks into SpacetimeDB BsatnRowList (RowSizeHint + byteArray)."""
@@ -809,7 +880,7 @@ def build_tag6(req_id, tables=None):
 
     return bytes(pkt)
 
-def get_user_template(username, money=2500, gold=20, xp=0, level=1, farm_size=32, background_id=0, character=None):
+def get_user_template(username, money=2500, gold=20, xp=0, level=1, farm_size=32, background_id=0, character=None, language=0, status_visible=True):
     tmpl_path = os.path.join(OFFLINE_DIR, "official_world_template_modded.bin")
     if not os.path.exists(tmpl_path):
         tmpl_path = os.path.join(OFFLINE_DIR, "official_world_template.bin")
@@ -828,6 +899,8 @@ def get_user_template(username, money=2500, gold=20, xp=0, level=1, farm_size=32
         dec[pos+36] = 0 # rank
         dec[pos+37] = int(farm_size) & 0xFF # farmSize: u8 (32)
         dec[pos+38] = int(background_id) & 0xFF # backgroundId: u8
+        dec[pos+40] = 1 if status_visible else 0 # statusVisible
+        dec[pos+53] = int(language) & 0xFF # language (0=EN, 1=DE, 7=TR, etc.)
 
     # Patch player_character in world template
     pc_pos = dec.find(b'player_character\x004\x00')
@@ -1134,9 +1207,15 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                 ident = "0xc200" + secrets.token_hex(30)
                 now = int(time.time())
 
+                req_lang = payload.get('language')
+                if req_lang is None:
+                    acc_lang = self.headers.get('Accept-Language', '').lower()
+                    req_lang = 7 if ('tr' in acc_lang and not acc_lang.startswith('en')) else 0
+
                 # 100% Vanilla Starter Save
                 save_data = load_user_save(username)
                 save_data["password"] = password
+                save_data["language"] = int(req_lang)
                 save_user_save(save_data, username)
 
                 # Store in accounts
@@ -1617,7 +1696,9 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         level=user_save.get('level', 1),
                         farm_size=user_save.get('farm_size', 32),
                         background_id=user_save.get('background_id', 0),
-                        character=user_save.get('character')
+                        character=user_save.get('character'),
+                        language=user_save.get('language', 0),
+                        status_visible=user_save.get('status_visible', True)
                     )
                     send_fragmented_ws(sock, template, chunk_size=4096, lock=ws_lock)
                     # Initialize player wallet, spin ticket resources, achievements, backgrounds and active quests
@@ -1671,6 +1752,10 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         ])
                         if q_bytes:
                             tag4_tables.append((b'my_quests', 79, q_bytes, b''))
+
+                    # Send user settings (my_settings)
+                    settings_bytes = make_player_settings_row(ident_bytes, user_save)
+                    tag4_tables.append((b'my_settings', len(settings_bytes), settings_bytes, b''))
 
                     tag4_wallet_res = build_tag4(tag4_tables)
                     safe_send(pack_ws_frame(tag4_wallet_res))
@@ -1742,11 +1827,76 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         continue
 
                     # ⚙️ PLAYER SETTINGS REDUCER
-                    if rname in ('update_settings', 'updateSettings', 'set_work_tools_default', 'set_chat_translation'):
-                        user_save['settings'] = list(args) if args else []
-                        save_user_save(user_save, username)
-                        self.log_message(f"⚙️ [AYARLAR] Kullanıcı ayarları kaydedildi: {username}")
+                    if rname in ('update_settings', 'updateSettings'):
+                        if len(args) >= 19:
+                            old_player = make_player_full_row(ident_bytes, user_save)
+                            old_settings = make_player_settings_row(ident_bytes, user_save)
+
+                            lang = args[0]
+                            status_vis = bool(args[1])
+                            join_msg = bool(args[2])
+                            block_fr = bool(args[3])
+                            block_rank = bool(args[4])
+                            sound_enabled = bool(args[5])
+                            music_enabled = bool(args[6])
+                            sound_vol = struct.unpack('<f', args[7:11])[0]
+                            music_vol = struct.unpack('<f', args[11:15])[0]
+                            tree_trans = bool(args[15])
+                            bld_trans = bool(args[16])
+                            dec_trans = bool(args[17])
+                            anim_off = bool(args[18])
+
+                            user_save['language'] = int(lang)
+                            user_save['status_visible'] = status_vis
+                            st = user_save.setdefault('user_settings', {})
+                            st['join_msg_visible'] = join_msg
+                            st['block_friend_requests'] = block_fr
+                            st['block_ranking_visit'] = block_rank
+                            st['sound_enabled'] = sound_enabled
+                            st['music_enabled'] = music_enabled
+                            st['sound_volume'] = max(0.0, min(1.0, float(sound_vol)))
+                            st['music_volume'] = max(0.0, min(1.0, float(music_vol)))
+                            st['tree_transparent'] = tree_trans
+                            st['building_transparent'] = bld_trans
+                            st['decoration_transparent'] = dec_trans
+                            st['animation_off'] = anim_off
+                            save_user_save(user_save, username)
+
+                            new_player = make_player_full_row(ident_bytes, user_save)
+                            new_settings = make_player_settings_row(ident_bytes, user_save)
+
+                            self.log_message(f"⚙️ [AYARLAR] Güncellendi: {username} (Dil: {lang}, Ses: {sound_vol:.2f}, Müzik: {music_vol:.2f})")
+                            tag6_pkt = build_tag6(req_id, [
+                                (b'player', len(new_player), new_player, old_player),
+                                (b'my_settings', len(new_settings), new_settings, old_settings)
+                            ])
+                            safe_send(pack_ws_frame(tag6_pkt))
+                            continue
                         tag6_pkt = build_tag6(req_id, [])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
+
+                    if rname in ('set_work_tools_default', 'setWorkToolsDefault'):
+                        old_settings = make_player_settings_row(ident_bytes, user_save)
+                        st = user_save.setdefault('user_settings', {})
+                        st['work_tools_default'] = args[0] if len(args) > 0 else 0
+                        save_user_save(user_save, username)
+                        new_settings = make_player_settings_row(ident_bytes, user_save)
+                        tag6_pkt = build_tag6(req_id, [
+                            (b'my_settings', len(new_settings), new_settings, old_settings)
+                        ])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
+
+                    if rname in ('set_chat_translation', 'setChatTranslation'):
+                        old_settings = make_player_settings_row(ident_bytes, user_save)
+                        st = user_save.setdefault('user_settings', {})
+                        st['chat_translation'] = bool(args[0]) if len(args) > 0 else False
+                        save_user_save(user_save, username)
+                        new_settings = make_player_settings_row(ident_bytes, user_save)
+                        tag6_pkt = build_tag6(req_id, [
+                            (b'my_settings', len(new_settings), new_settings, old_settings)
+                        ])
                         safe_send(pack_ws_frame(tag6_pkt))
                         continue
 
