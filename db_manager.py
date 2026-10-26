@@ -151,11 +151,11 @@ def init_db():
                         executed_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
                     );
                 """)
-                cur.execute("SELECT 1 FROM system_migrations WHERE migration_name = 'prod_wipe_v3';")
+                cur.execute("SELECT 1 FROM system_migrations WHERE migration_name = 'prod_wipe_v4';")
                 if not cur.fetchone():
                     sys.stdout.write("🧹 [Production Reset] Eski test kullanıcıları ve kayıtları temizleniyor...\n")
                     cur.execute("TRUNCATE TABLE users, player_saves;")
-                    cur.execute("INSERT INTO system_migrations (migration_name) VALUES ('prod_wipe_v3') ON CONFLICT DO NOTHING;")
+                    cur.execute("INSERT INTO system_migrations (migration_name) VALUES ('prod_wipe_v4') ON CONFLICT DO NOTHING;")
                     conn.commit()
                     sys.stdout.write("✨ [Production Reset] PostgreSQL kullanıcı ve kayıt tabloları sıfırlandı!\n")
             sys.stdout.write("✅ [PostgreSQL] Bağlantı başarılı ve tablolar hazır!\n")
@@ -170,9 +170,9 @@ def init_db():
     if r:
         sys.stdout.write("⚡ [Redis] Bağlantı başarılı! Hızlı oturum ve veri önbelleği aktif.\n")
         try:
-            if not r.get("farmer:system:prod_wipe_v3"):
+            if not r.get("farmer:system:prod_wipe_v4"):
                 r.flushdb()
-                r.set("farmer:system:prod_wipe_v3", "done")
+                r.set("farmer:system:prod_wipe_v4", "done")
                 sys.stdout.write("🧹 [Production Reset] Redis önbelleği ve eski oturumlar temizlendi!\n")
         except Exception as re:
             sys.stdout.write(f"⚠️ [Redis Flush Error] {re}\n")
@@ -206,8 +206,8 @@ def migrate_json_to_postgres(conn):
                     ident = u.get("identity") or ("0xc200" + secrets.token_hex(30))
                     uname = u.get("username", u_key)
                     cur.execute("""
-                        INSERT INTO users (username, password, identity, data, created_at)
-                        VALUES (%s, %s, %s, %s, NOW())
+                        INSERT INTO users (username, password, identity, data)
+                        VALUES (%s, %s, %s, %s)
                         ON CONFLICT (username) DO UPDATE SET
                             password = EXCLUDED.password,
                             identity = EXCLUDED.identity,
@@ -328,8 +328,8 @@ def db_save_user(user_record):
         try:
             with conn.cursor() as cur:
                 cur.execute("""
-                    INSERT INTO users (username, password, identity, data, created_at)
-                    VALUES (%s, %s, %s, %s, NOW())
+                    INSERT INTO users (username, password, identity, data)
+                    VALUES (%s, %s, %s, %s)
                     ON CONFLICT (username) DO UPDATE SET
                         password = EXCLUDED.password,
                         identity = EXCLUDED.identity,

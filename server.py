@@ -640,8 +640,7 @@ def build_tag6(req_id, tables=None):
         pkt.extend(struct.pack('<I', len(tbl_list)))
         for tname, row_len, insert_data, delete_data in tbl_list:
             pkt.extend(struct.pack('<I', len(tname)) + tname)
-            num_rows = max(len(insert_data) // row_len if row_len else 0, len(delete_data) // row_len if row_len else 0, 1) if (insert_data or delete_data) else 0
-            pkt.extend(struct.pack('<I', num_rows)) # rows.length
+            pkt.extend(struct.pack('<I', 1)) # TableUpdateRows vector length is always 1
             pkt.append(0x00) # TableUpdateRows::PersistentTable
             # inserts:
             pkt.append(0x00) # RowSizeHint::FixedSize
@@ -1439,14 +1438,6 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         (b'my_resources', 147, init_res, b''),
                         (b'player_wallet', 56, init_wallet, b'')
                     ]
-                    # Send owned backgrounds
-                    bg_bytes = bytearray()
-                    for bg_id in user_save.get('owned_backgrounds', [0, 1]):
-                        bg_bytes.extend(struct.pack('<Q', int(bg_id) + 1))
-                        bg_bytes.extend(ident_bytes)
-                        bg_bytes.append(int(bg_id) & 0xFF)
-                    if bg_bytes:
-                        tag4_tables.append((b'my_backgrounds', 41, bytes(bg_bytes), b''))
                     # Send progressed achievements if any
                     user_achs = user_save.get('achievements') or {}
                     ach_updates = []
@@ -2196,13 +2187,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 owned.append(bg_id)
                                 save_user_save(user_save, username)
                                 new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
-                                new_bg = bytearray()
-                                new_bg.extend(struct.pack('<Q', int(bg_id) + 1))
-                                new_bg.extend(ident_bytes)
-                                new_bg.append(int(bg_id) & 0xFF)
                                 self.log_message(f"🎨 Arka Plan Satın Alındı: ID {bg_id} (-{cost_g} Altın, -{cost_m} Para)")
                                 tag6_pkt = build_tag6(req_id, [
-                                    (b'my_backgrounds', 41, bytes(new_bg), b''),
                                     (b'player_wallet', 56, new_wallet, old_wallet)
                                 ])
                                 safe_send(pack_ws_frame(tag6_pkt))
