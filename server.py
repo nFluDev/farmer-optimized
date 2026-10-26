@@ -282,13 +282,17 @@ def make_starter_tile(tile_id, owner_id_hex, r, c, crop_id=0, field_state=1, obj
     b.extend(struct.pack('<B', size_col))          # 15: size_col (1)
     return bytes(b)
 
-def make_achievement_row(ach_id, ident_bytes, achievement_type_id, count, level=0):
+def make_achievement_row(ach_id, ident_bytes, achievement_type_id, count, level=0, distinct_ids=None):
+    if distinct_ids is None:
+        distinct_ids = []
+    json_str = json.dumps(distinct_ids, separators=(',', ':'))
+    b_str = json_str.encode('ascii')
     b = bytearray()
     b.extend(struct.pack('<Q', int(ach_id)))              # 0: id (8)
     b.extend(ident_bytes)                                # 1: identity (32)
     b.extend(struct.pack('<H', int(achievement_type_id))) # 2: achievementId (2)
     b.extend(struct.pack('<i', int(count)))              # 3: count (4)
-    b.extend(struct.pack('<I', 2) + b'[]')               # 4: distinctIds (6)
+    b.extend(struct.pack('<I', len(b_str)) + b_str)      # 4: distinctIds (4 + len)
     b.extend(struct.pack('<B', int(level)))              # 5: level (1)
     return bytes(b)
 
@@ -313,13 +317,23 @@ def level_from_xp(xp):
         level += 1
     return max(1, level)
 
-def update_user_achievement(user_save, ident_bytes, ach_type_id, delta):
+def update_user_achievement(user_save, ident_bytes, ach_type_id, value, item_id=None):
     achievements = user_save.setdefault('achievements', {})
     ach_str = str(ach_type_id)
-    entry = achievements.setdefault(ach_str, {"count": 0, "level": 0})
+    entry = achievements.setdefault(ach_str, {"count": 0, "level": 0, "distinct_ids": []})
     old_count = entry.get('count', 0)
     old_level = entry.get('level', 0)
-    new_count = old_count + delta
+    old_distinct = list(entry.get('distinct_ids', []))
+
+    is_distinct = (ach_type_id in (2, 3, 22, 23, 24, 25, 26, 27, 28, 34))
+    if is_distinct and item_id is not None:
+        dist_list = entry.setdefault('distinct_ids', [])
+        if item_id not in dist_list:
+            dist_list.append(int(item_id))
+            dist_list.sort()
+        new_count = len(dist_list)
+    else:
+        new_count = old_count + value
     entry['count'] = new_count
 
     cfg = ACHIEVEMENTS_BY_ID.get(ach_type_id)
@@ -333,9 +347,9 @@ def update_user_achievement(user_save, ident_bytes, ach_type_id, delta):
                 break
         entry['level'] = lvl
 
-    old_row = make_achievement_row(ach_type_id + 1, ident_bytes, ach_type_id, old_count, old_level)
-    new_row = make_achievement_row(ach_type_id + 1, ident_bytes, ach_type_id, new_count, entry['level'])
-    return (b'achievement', 53, new_row, old_row)
+    old_row = make_achievement_row(ach_type_id + 1, ident_bytes, ach_type_id, old_count, old_level, old_distinct)
+    new_row = make_achievement_row(ach_type_id + 1, ident_bytes, ach_type_id, new_count, entry['level'], entry.get('distinct_ids', []))
+    return (b'achievement', len(new_row), new_row, len(old_row), old_row)
 
 def build_starter_farm_tile_packet(req_id, qid, owner_id_hex, tiles=None, presence_bytes=None):
     if tiles is None:
@@ -584,13 +598,17 @@ def build_tag4(tables):
     pkt.append(0x04) # Tag 4 (TransactionUpdate)
 
     from collections import defaultdict
-    qs_map = defaultdict(lambda: defaultdict(lambda: {'row_len': 0, 'inserts': bytearray(), 'deletes': bytearray()}))
+    qs_map = defaultdict(lambda: defaultdict(lambda: {'row_len': 0, 'inserts': bytearray(), 'deletes': bytearray(), 'offsets': None}))
     for item in tables:
         if len(item) == 3:
             tname, row_len, insert_data = item
             delete_data = b''
-        else:
+            offsets = None
+        elif len(item) == 4:
             tname, row_len, insert_data, delete_data = item
+            offsets = None
+        else:
+            tname, row_len, insert_data, delete_data, offsets = item
         if tname == b'player_presence':
             target_qs = [1, 3]
         elif tname in (b'farm_tile', b'stall_animal'):
@@ -602,6 +620,8 @@ def build_tag4(tables):
             entry['row_len'] = row_len
             entry['inserts'].extend(insert_data)
             entry['deletes'].extend(delete_data)
+            if offsets is not None:
+                entry['offsets'] = offsets
 
     pkt.extend(struct.pack('<I', len(qs_map)))
     for qs_id in sorted(qs_map.keys()):
@@ -614,8 +634,14 @@ def build_tag4(tables):
             pkt.extend(struct.pack('<I', 1))
             pkt.append(0x00) # TableUpdateRows::PersistentTable
             # inserts:
-            pkt.append(0x00) # RowSizeHint::FixedSize
-            pkt.extend(struct.pack('<H', entry['row_len']))
+            if entry.get('offsets') is not None:
+                pkt.append(0x01) # RowSizeHint::RowOffsets
+                pkt.extend(struct.pack('<I', len(entry['offsets'])))
+                for off in entry['offsets']:
+                    pkt.extend(struct.pack('<Q', off))
+            else:
+                pkt.append(0x00) # RowSizeHint::FixedSize
+                pkt.extend(struct.pack('<H', entry['row_len']))
             pkt.extend(struct.pack('<I', len(entry['inserts'])))
             pkt.extend(entry['inserts'])
             # deletes:
@@ -643,13 +669,18 @@ def build_tag6(req_id, tables=None):
     pkt.extend(struct.pack('<I', 0)) # retValue: empty byteArray
 
     from collections import defaultdict
-    qs_map = defaultdict(lambda: defaultdict(lambda: {'row_len': 0, 'inserts': bytearray(), 'deletes': bytearray()}))
+    qs_map = defaultdict(lambda: defaultdict(lambda: {'ins_len': 0, 'del_len': 0, 'inserts': bytearray(), 'deletes': bytearray()}))
     for item in tables:
         if len(item) == 3:
-            tname, row_len, insert_data = item
+            tname, ins_len, insert_data = item
+            del_len = 0
             delete_data = b''
-        else:
+        elif len(item) == 4:
             tname, row_len, insert_data, delete_data = item
+            ins_len = row_len
+            del_len = len(delete_data) if delete_data else row_len
+        elif len(item) == 5:
+            tname, ins_len, insert_data, del_len, delete_data = item
         if tname == b'player_presence':
             target_qs = [1, 3]
         elif tname in (b'farm_tile', b'stall_animal'):
@@ -658,7 +689,8 @@ def build_tag6(req_id, tables=None):
             target_qs = [1]
         for qid in target_qs:
             entry = qs_map[qid][tname]
-            entry['row_len'] = row_len
+            entry['ins_len'] = ins_len
+            entry['del_len'] = del_len
             entry['inserts'].extend(insert_data)
             entry['deletes'].extend(delete_data)
 
@@ -674,19 +706,19 @@ def build_tag6(req_id, tables=None):
             pkt.append(0x00) # TableUpdateRows::PersistentTable
             # inserts:
             pkt.append(0x00) # RowSizeHint::FixedSize
-            pkt.extend(struct.pack('<H', entry['row_len']))
+            pkt.extend(struct.pack('<H', entry['ins_len'] if entry['inserts'] else 0))
             pkt.extend(struct.pack('<I', len(entry['inserts'])))
             pkt.extend(entry['inserts'])
             # deletes:
             pkt.append(0x00) # RowSizeHint::FixedSize
-            pkt.extend(struct.pack('<H', entry['row_len']))
+            pkt.extend(struct.pack('<H', entry['del_len'] if entry['deletes'] else 0))
             pkt.extend(struct.pack('<I', len(entry['deletes'])))
             if entry['deletes']:
                 pkt.extend(entry['deletes'])
 
     return bytes(pkt)
 
-def get_user_template(username, money=2500, gold=20, xp=0, level=1, farm_size=32, background_id=0):
+def get_user_template(username, money=2500, gold=20, xp=0, level=1, farm_size=32, background_id=0, character=None):
     tmpl_path = os.path.join(OFFLINE_DIR, "official_world_template_modded.bin")
     if not os.path.exists(tmpl_path):
         tmpl_path = os.path.join(OFFLINE_DIR, "official_world_template.bin")
@@ -705,6 +737,14 @@ def get_user_template(username, money=2500, gold=20, xp=0, level=1, farm_size=32
         dec[pos+36] = 0 # rank
         dec[pos+37] = int(farm_size) & 0xFF # farmSize: u8 (32)
         dec[pos+38] = int(background_id) & 0xFF # backgroundId: u8
+
+    # Patch player_character in world template
+    pc_pos = dec.find(b'player_character\x004\x00')
+    if pc_pos != -1:
+        row_pos = dec.find(DEFAULT_PLAYER_IDENTITY_BYTES, pc_pos)
+        if row_pos != -1 and character and len(character) == 20:
+            dec[row_pos+32:row_pos+52] = bytes(character)
+
     return bytearray([0x01]) + brotli.compress(bytes(dec), quality=6)
 
 def pack_ws_frame(payload, opcode=2):
@@ -1458,7 +1498,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         xp=user_save.get('xp', 0),
                         level=user_save.get('level', 1),
                         farm_size=user_save.get('farm_size', 32),
-                        background_id=user_save.get('background_id', 0)
+                        background_id=user_save.get('background_id', 0),
+                        character=user_save.get('character')
                     )
                     send_fragmented_ws(sock, template, chunk_size=4096, lock=ws_lock)
                     # Initialize player wallet, spin ticket resources, achievements, backgrounds and active quests
@@ -1471,13 +1512,24 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                     # Pre-populate all achievements (0..38) so client local cache has every row
                     user_achs = user_save.setdefault('achievements', {})
                     all_ach_rows = []
+                    ach_offsets = []
+                    cur_offset = 0
                     for ach_id in range(39):
                         ach_str = str(ach_id)
-                        entry = user_achs.get(ach_str, {"count": 0, "level": 0})
-                        all_ach_rows.append(make_achievement_row(
-                            ach_id + 1, ident_bytes, ach_id, entry.get('count', 0), entry.get('level', 0)
-                        ))
-                    tag4_tables.append((b'achievement', 53, b''.join(all_ach_rows), b''))
+                        entry = user_achs.get(ach_str, {"count": 0, "level": 0, "distinct_ids": []})
+                        r_bytes = make_achievement_row(
+                            ach_id + 1, ident_bytes, ach_id,
+                            entry.get('count', 0), entry.get('level', 0),
+                            entry.get('distinct_ids', [])
+                        )
+                        all_ach_rows.append(r_bytes)
+                        ach_offsets.append(cur_offset)
+                        cur_offset += len(r_bytes)
+                    row_lens = {len(r) for r in all_ach_rows}
+                    if len(row_lens) == 1:
+                        tag4_tables.append((b'achievement', row_lens.pop(), b''.join(all_ach_rows), b''))
+                    else:
+                        tag4_tables.append((b'achievement', 0, b''.join(all_ach_rows), b'', ach_offsets))
 
                     # Send owned backgrounds (Normal 0 and Winter 1 are free & owned by default)
                     owned_bgs = user_save.setdefault('owned_backgrounds', [0, 1])
@@ -1550,6 +1602,134 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                     alen = int.from_bytes(payload[10+rlen:14+rlen], 'little')
                     args = payload[14+rlen:14+rlen+alen]
                     self.log_message(f"⚡ [REDUCER CALL] {rname} (req_id={req_id}, alen={alen})")
+
+                    # 👤 CHARACTER CUSTOMIZATION REDUCER
+                    if rname in ('change_character', 'changeCharacter'):
+                        if len(args) >= 20:
+                            char_bytes = args[:20]
+                            old_char_list = user_save.get('character', [0, 0, 0xd0, 0x07, 0, 0xb8, 0x0b, 0, 0xa0, 0x0f, 0, 0x88, 0x13, 0, 0x70, 0x17, 0, 0x58, 0x1b, 0])
+                            old_char_bytes = bytes(old_char_list) if len(old_char_list) == 20 else bytes([0, 0, 0xd0, 0x07, 0, 0xb8, 0x0b, 0, 0xa0, 0x0f, 0, 0x88, 0x13, 0, 0x70, 0x17, 0, 0x58, 0x1b, 0])
+                            user_save['character'] = list(char_bytes)
+                            save_user_save(user_save, username)
+                            self.log_message(f"👤 [KARAKTER ÖZELLEŞTİRME] Karakter görünümü kaydedildi: {username}")
+                            new_char_row = ident_bytes + bytes(char_bytes)
+                            old_char_row = ident_bytes + old_char_bytes
+                            tag6_pkt = build_tag6(req_id, [
+                                (b'player_character', 52, new_char_row, 52, old_char_row)
+                            ])
+                            safe_send(pack_ws_frame(tag6_pkt))
+                            continue
+                        tag6_pkt = build_tag6(req_id, [])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
+
+                    # ⚙️ PLAYER SETTINGS REDUCER
+                    if rname in ('update_settings', 'updateSettings', 'set_work_tools_default', 'set_chat_translation'):
+                        user_save['settings'] = list(args) if args else []
+                        save_user_save(user_save, username)
+                        self.log_message(f"⚙️ [AYARLAR] Kullanıcı ayarları kaydedildi: {username}")
+                        tag6_pkt = build_tag6(req_id, [])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
+
+                    # 🎯 STARTER GOAL & RETURN GIFT REDUCERS
+                    if rname in ('claim_starter_goal', 'claimStarterGoal'):
+                        old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                        user_save['money'] = user_save.get('money', 2500) + 200
+                        user_save['xp'] = user_save.get('xp', 0) + 50
+                        user_save['starter_goal_done'] = user_save.get('starter_goal_done', 0) + 1
+                        save_user_save(user_save, username)
+                        new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                        self.log_message(f"🎯 [BAŞLANGIÇ GÖREVİ] Ödül alındı: +200 Para, +50 XP")
+                        tag6_pkt = build_tag6(req_id, [
+                            (b'player_wallet', 56, new_wallet, old_wallet)
+                        ])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
+
+                    if rname in ('claim_return_gift', 'claimReturnGift'):
+                        tag6_pkt = build_tag6(req_id, [])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
+
+                    # 📦 WAREHOUSE REDUCERS (Depo ve Envanter İşlemleri)
+                    if rname == 'store_object':
+                        if len(args) >= 4:
+                            row = int.from_bytes(args[0:2], 'little')
+                            col = int.from_bytes(args[2:4], 'little')
+                            tile = next((t for t in user_save.get('farm_tiles', []) if t['r'] == row and t['c'] == col), None)
+                            if tile and tile.get('object_type', 0) != 0:
+                                old_tile_bytes = make_starter_tile(
+                                    tile['id'], ident_bytes, row, col,
+                                    crop_id=tile.get('crop_id', 0), field_state=tile.get('field_state', 1),
+                                    object_id=tile.get('object_id', 1), object_type=tile.get('object_type', 0),
+                                    finish_time=tile.get('finish_time', 0), size_row=tile.get('size_row', 1), size_col=tile.get('size_col', 1),
+                                    fertilizer_state=tile.get('fertilizer_state', 0), has_magic_dust=tile.get('has_magic_dust', False),
+                                    rotation=tile.get('rotation', 0)
+                                )
+                                wh = user_save.setdefault('warehouse_items', [])
+                                wh.append({
+                                    "id": len(wh) + 1,
+                                    "object_id": tile.get('object_id', 1),
+                                    "object_type": tile.get('object_type', 0)
+                                })
+                                user_save['farm_tiles'].remove(tile)
+                                save_user_save(user_save, username)
+                                self.log_message(f"📦 [DEPO] Obje depoya kaldırıldı: ({row}, {col}), Obje #{tile.get('object_id')}")
+                                tag6_pkt = build_tag6(req_id, [
+                                    (b'farm_tile', 68, b'', old_tile_bytes)
+                                ])
+                                safe_send(pack_ws_frame(tag6_pkt))
+                                continue
+                        tag6_pkt = build_tag6(req_id, [])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
+
+                    if rname == 'place_from_warehouse':
+                        if len(args) >= 12:
+                            item_id = int.from_bytes(args[0:8], 'little')
+                            row = int.from_bytes(args[8:10], 'little')
+                            col = int.from_bytes(args[10:12], 'little')
+                            rot = args[12] if len(args) >= 13 else 0
+                            wh = user_save.setdefault('warehouse_items', [])
+                            it = next((x for x in wh if x.get('id') == item_id), None)
+                            if not it and wh:
+                                it = wh[0]
+                            if it:
+                                wh.remove(it)
+                                max_id = max([t.get('id', 1000000) for t in user_save.get('farm_tiles', [])], default=1000000)
+                                tile_id = max(max_id, user_save.get('last_tile_id', 1000000)) + 1
+                                user_save['last_tile_id'] = tile_id
+                                new_tile = {
+                                    "id": tile_id, "r": row, "c": col,
+                                    "crop_id": 0, "field_state": 0,
+                                    "object_id": it.get('object_id', 1), "object_type": it.get('object_type', 0),
+                                    "rotation": rot % 2, "size_row": 1, "size_col": 1, "finish_time": 0,
+                                    "fertilizer_state": 0, "has_magic_dust": False
+                                }
+                                user_save.setdefault('farm_tiles', []).append(new_tile)
+                                save_user_save(user_save, username)
+                                new_tile_bytes = make_starter_tile(
+                                    tile_id, ident_bytes, row, col,
+                                    crop_id=0, field_state=0,
+                                    object_id=it.get('object_id', 1), object_type=it.get('object_type', 0),
+                                    finish_time=0, size_row=1, size_col=1,
+                                    fertilizer_state=0, has_magic_dust=False, rotation=rot % 2
+                                )
+                                self.log_message(f"📦 [DEPO] Obje depodan çiftliğe yerleştirildi: ({row}, {col})")
+                                tag6_pkt = build_tag6(req_id, [
+                                    (b'farm_tile', 68, new_tile_bytes, b'')
+                                ])
+                                safe_send(pack_ws_frame(tag6_pkt))
+                                continue
+                        tag6_pkt = build_tag6(req_id, [])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
+
+                    if rname in ('sell_from_warehouse', 'expand_warehouse'):
+                        tag6_pkt = build_tag6(req_id, [])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
 
                     # 🚶 PLAYER MOVEMENT REDUCER
                     if rname == 'move_player':
@@ -1835,7 +2015,15 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 field_st = 0
                                 grow_min = cfg.get('grow_time_minutes', 30)
                                 finish_time = now_ms + (grow_min * 60 * 1000)
-                            elif obj_id >= 3000:
+                            elif 3000 <= obj_id < 4000:
+                                obj_type = 3 # building
+                                cost_money = 500
+                                cost_gold = 0
+                                size_row = 2
+                                size_col = 2
+                                field_st = 0
+                                finish_time = 0
+                            elif obj_id >= 4000:
                                 obj_type = 4 # decoration (enum value 4!)
                                 cfg = DECORATIONS_BY_ID.get(obj_id, {})
                                 cost_money = cfg.get('cost_money', 100)
@@ -1854,16 +2042,16 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 upd_sp = update_user_achievement(user_save, ident_bytes, 1, cost_money)
                                 if upd_sp: ach_updates.append(upd_sp)
                             if obj_type == 1: # Tree
-                                upd_t = update_user_achievement(user_save, ident_bytes, 32, 1)
+                                upd_t = update_user_achievement(user_save, ident_bytes, 32, 1, item_id=obj_id)
                                 if upd_t: ach_updates.append(upd_t)
                             elif obj_type == 2: # Animal
-                                upd_a = update_user_achievement(user_save, ident_bytes, 4, 1)
+                                upd_a = update_user_achievement(user_save, ident_bytes, 4, 1, item_id=obj_id)
                                 if upd_a: ach_updates.append(upd_a)
                             elif obj_type == 4: # Decoration
-                                upd_d = update_user_achievement(user_save, ident_bytes, 3, 1)
+                                upd_d = update_user_achievement(user_save, ident_bytes, 3, 1, item_id=obj_id)
                                 if upd_d: ach_updates.append(upd_d)
                             elif obj_type == 3: # Building
-                                upd_b = update_user_achievement(user_save, ident_bytes, 2, 1)
+                                upd_b = update_user_achievement(user_save, ident_bytes, 2, 1, item_id=obj_id)
                                 if upd_b: ach_updates.append(upd_b)
 
                             existing_tile = next((t for t in user_save.get('farm_tiles', []) if t['r'] == row and t['c'] == col), None)
@@ -2238,7 +2426,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         if len(args) >= 1:
                             bg_id = args[0]
                             cost_m = 0
-                            cost_g = 10 if bg_id == 2 else 0 # 2 = Valentine's Day (10 gold), 0 = Normal, 1 = Winter
+                            cost_g = 10 if bg_id == 2 else (15 if bg_id >= 3 else 0) # 0=Normal, 1=Winter, 2=Valentine, 3=City, 4=Chinese, 5=Alien
                             owned = user_save.setdefault('owned_backgrounds', [0, 1])
                             if 0 not in owned: owned.append(0)
                             if 1 not in owned: owned.append(1)
@@ -2697,24 +2885,24 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 if cat == 2 or 'grain' in cat_str or crop_id in (1010, 1017, 1019):
                                     upd_c = update_user_achievement(user_save, ident_bytes, 8, 1)
                                     if upd_c: ach_updates.append(upd_c)
-                                    upd_d = update_user_achievement(user_save, ident_bytes, 22, 1)
+                                    upd_d = update_user_achievement(user_save, ident_bytes, 22, 1, item_id=crop_id)
                                     if upd_d: ach_updates.append(upd_d)
                                 elif cat == 0 or 'fruit' in cat_str or crop_id in (1014, 1015):
                                     upd_c = update_user_achievement(user_save, ident_bytes, 6, 1)
                                     if upd_c: ach_updates.append(upd_c)
-                                    upd_d = update_user_achievement(user_save, ident_bytes, 23, 1)
+                                    upd_d = update_user_achievement(user_save, ident_bytes, 23, 1, item_id=crop_id)
                                     if upd_d: ach_updates.append(upd_d)
                                 elif cat == 1 or 'veg' in cat_str or crop_id in (1012, 1013, 1016, 1020):
                                     upd_c = update_user_achievement(user_save, ident_bytes, 7, 1)
                                     if upd_c: ach_updates.append(upd_c)
-                                    upd_d = update_user_achievement(user_save, ident_bytes, 25, 1)
+                                    upd_d = update_user_achievement(user_save, ident_bytes, 25, 1, item_id=crop_id)
                                     if upd_d: ach_updates.append(upd_d)
                                 else:
                                     upd_c = update_user_achievement(user_save, ident_bytes, 9, 1)
                                     if upd_c: ach_updates.append(upd_c)
-                                    upd_d = update_user_achievement(user_save, ident_bytes, 24, 1)
+                                    upd_d = update_user_achievement(user_save, ident_bytes, 24, 1, item_id=crop_id)
                                     if upd_d: ach_updates.append(upd_d)
-                                upd_mc = update_user_achievement(user_save, ident_bytes, 28, 1)
+                                upd_mc = update_user_achievement(user_save, ident_bytes, 28, 1, item_id=crop_id)
                                 if upd_mc: ach_updates.append(upd_mc)
 
                             upd_m = update_user_achievement(user_save, ident_bytes, 0, h_money)

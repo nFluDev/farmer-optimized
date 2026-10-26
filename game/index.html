@@ -1011,8 +1011,8 @@
             </select>
           </div>
           <div class="settings-row">
-            <span>16:9 Oran Sabitleme (Buton kaymasını önler):</span>
-            <button class="btn-action active" id="aspectBtn">16:9 SABİT</button>
+            <span>Ekran Oranı:</span>
+            <button class="btn-action" id="aspectBtn">SERBEST BOYUT</button>
           </div>
           <div class="settings-row">
             <span>Tam Ekran:</span>
@@ -1355,7 +1355,7 @@
     // ========================================================
     const stage = document.getElementById('unity-stage');
     const canvas = document.querySelector('#unity-canvas');
-    let lock169 = true;
+    let lock169 = false;
     const TARGET_W = 16;
     const TARGET_H = 9;
 
