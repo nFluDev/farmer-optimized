@@ -109,39 +109,6 @@
               console.log('🌾 WebSocket Bağlandı:', targetUrl);
               if (window.__showGameToast) window.__showGameToast('📡 Oyun sunucusuna bağlanıldı');
             });
-            this.addEventListener('message', (event) => {
-              if (event.data instanceof ArrayBuffer) {
-                const u8 = new Uint8Array(event.data);
-                const hex = Array.from(u8.slice(0, 48)).map(b => b.toString(16).padStart(2, '0')).join(' ');
-                let ascii = '';
-                for (let i = 0; i < Math.min(u8.length, 48); i++) {
-                  const c = u8[i];
-                  ascii += (c >= 32 && c <= 126) ? String.fromCharCode(c) : '.';
-                }
-                console.log(`🌾 [WS RECV BINARY] ${u8.length} bayt: [${hex}] | "${ascii}"`);
-              }
-            });
-            const origSend = this.send.bind(this);
-            this.send = (data) => {
-              if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
-                let u8;
-                if (data instanceof ArrayBuffer) {
-                  u8 = new Uint8Array(data);
-                } else if (ArrayBuffer.isView(data)) {
-                  u8 = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-                } else {
-                  u8 = new Uint8Array(0);
-                }
-                const hex = Array.from(u8.slice(0, 48)).map(b => b.toString(16).padStart(2, '0')).join(' ');
-                let ascii = '';
-                for (let i = 0; i < Math.min(u8.length, 48); i++) {
-                  const c = u8[i];
-                  ascii += (c >= 32 && c <= 126) ? String.fromCharCode(c) : '.';
-                }
-                console.log(`🌾 [WS SEND BINARY] ${u8.length} bayt: [${hex}] | "${ascii}"`);
-              }
-              return origSend(data);
-            };
             this.addEventListener('error', (e) => {
               console.error('🌾 WebSocket Hatası:', e);
               if (window.__showGameToast) window.__showGameToast('⚠️ WebSocket bağlantı hatası');
@@ -168,14 +135,7 @@
               url = u.pathname + u.search;
             } catch(e) {}
           }
-          if (url.startsWith('/beta/')) {
-            url = '/' + url.substring(6);
-          } else if (url.startsWith('/game/beta/')) {
-            url = '/game/' + url.substring(11);
-          }
-          if (url.startsWith('/api/offline/')) {
-            // Keep local offline API routes untouched!
-          } else if (url.startsWith('/api/') || url.startsWith('/spacetimedb/')) {
+          if (url.startsWith('/api/') || url.startsWith('/spacetimedb/')) {
             url = '/game' + url;
           } else if (url.startsWith('/auth/')) {
             url = '/game/api' + url;
@@ -212,6 +172,16 @@
 
       const origSend = XMLHttpRequest.prototype.send;
       XMLHttpRequest.prototype.send = function(body) {
+        if (this.__farmerUrl && (this.__farmerUrl.includes('auth/login') || this.__farmerUrl.includes('api/auth')) && body) {
+          try {
+            const payload = JSON.parse(body);
+            if (payload && (payload.username || payload.name)) {
+              if (window.__captureLoginAccount) {
+                window.__captureLoginAccount(payload.username || payload.name, payload.password || '');
+              }
+            }
+          } catch(e) {}
+        }
         return origSend.call(this, body);
       };
 
@@ -232,14 +202,7 @@
               resource = u.pathname + u.search;
             } catch(e) {}
           }
-          if (resource.startsWith('/beta/')) {
-            resource = '/' + resource.substring(6);
-          } else if (resource.startsWith('/game/beta/')) {
-            resource = '/game/' + resource.substring(11);
-          }
-          if (resource.startsWith('/api/offline/')) {
-            // Keep local offline API routes untouched!
-          } else if (resource.startsWith('/api/') || resource.startsWith('/spacetimedb/')) {
+          if (resource.startsWith('/api/') || resource.startsWith('/spacetimedb/')) {
             resource = '/game' + resource;
           } else if (resource.startsWith('/auth/')) {
             resource = '/game/api' + resource;
@@ -248,6 +211,18 @@
         if (init && init.headers) {
           const auth = init.headers.Authorization || init.headers.authorization;
           if (auth) window.__gameAuthToken = auth;
+        }
+        // Capture login credentials automatically
+        if (typeof resource === 'string' && (resource.includes('auth/login') || resource.includes('api/auth')) && init && init.body) {
+          try {
+            const payload = JSON.parse(init.body);
+            if (payload && (payload.username || payload.name)) {
+              const uname = payload.username || payload.name;
+              if (window.__captureLoginAccount) {
+                window.__captureLoginAccount(uname, payload.password || '');
+              }
+            }
+          } catch(e) {}
         }
         return origFetch.call(this, resource, init);
       };
@@ -936,10 +911,6 @@
         </div>
 
         <div class="hud-group">
-          <button id="quickAccountBtn" class="hud-btn" style="background: rgba(30, 95, 145, 0.85); border-color: #64b5f6; color: #fff; font-weight: 700;" title="Hesap Giriş / Kayıt / Değiştir">👤 <span id="currentAccountBadge">Hesap</span></button>
-          <button id="quickGoldBtn" class="hud-btn" style="background: linear-gradient(180deg, #f59e0b, #b45309); border-color: #ffd700; color: #fff; font-weight: 800;" title="Test: +5.000 Altın">💰 +Altın</button>
-          <button id="quickMoneyBtn" class="hud-btn" style="background: linear-gradient(180deg, #10b981, #047857); border-color: #6ee7b7; color: #fff; font-weight: 800;" title="Test: +25.000 Para">💵 +Para</button>
-          <button id="quickXpBtn" class="hud-btn" style="background: linear-gradient(180deg, #3b82f6, #1d4ed8); border-color: #93c5fd; color: #fff; font-weight: 800;" title="Test: +1.000 XP & Seviye">⭐ +XP</button>
           <button id="quickWheelBtn" class="hud-btn" style="background: rgba(218, 165, 32, 0.75); border-color: #ffd700; color: #fff; font-weight: 700;" title="Çarkıfelek 5x Şans Artırımı Oranları">🎡 5x Çark</button>
           <button id="quickBackupBtn" class="hud-btn" style="background: rgba(46, 125, 50, 0.75); border-color: #81c784;" title="Çiftliği Yerel Diske Yedekle / Kaydet">💾 Kaydet</button>
           <button id="quickProfitBtn" class="hud-btn" title="Karlılık & Ekin Rehberi (Ctrl+K)">📊 Ekinler</button>
@@ -1065,10 +1036,6 @@
         <div class="settings-section">
           <div class="settings-section-title">🏕️ Çevrimdışı Mod & Çarkıfelek Oranları</div>
           <div class="settings-row">
-            <span>Çevrimdışı / Tek Kişilik Modu:</span>
-            <button class="btn-action" id="btnToggleOfflineMode">🏕️ Canlı Sunucu (Online)</button>
-          </div>
-          <div class="settings-row">
             <span>Çiftlik Verilerini Sunucuya / Diske Kaydet:</span>
             <button class="btn-action active" id="btnBackupFarm" style="background:#2e7d32;">💾 Çiftliği Yedekle</button>
           </div>
@@ -1077,20 +1044,12 @@
             <button class="btn-action" id="btnWheelRates" style="background:linear-gradient(180deg, #ffd700, #ff9900); color:#3d2200; font-weight:bold;">🎡 5x Oranları İncele</button>
           </div>
           <div class="settings-row">
-            <span>Test İçin Altın, Para & XP Ekle:</span>
-            <div style="display:flex; gap:6px;">
-              <button class="btn-action" id="btnAddTestGold" style="background:linear-gradient(180deg, #f59e0b, #d97706); color:#fff; font-weight:bold;">💰 Test: +5.000 Altın</button>
-              <button class="btn-action" id="btnAddTestMoney" style="background:linear-gradient(180deg, #10b981, #047857); color:#fff; font-weight:bold;">💵 Test: +25.000 Para</button>
-              <button class="btn-action" id="btnAddTestXP" style="background:linear-gradient(180deg, #3b82f6, #1d4ed8); color:#fff; font-weight:bold;">⭐ Test: +1.000 XP</button>
-            </div>
+            <span>Yerel Sunucu / VDS Kayıt Durumu:</span>
+            <span id="offlineStatusText" style="font-size:12px; font-weight:bold; color:#2e7d32;">✅ Canlı Senkronize</span>
           </div>
           <div class="settings-row">
             <span>Tarayıcı Önbelleği (Bozuk Dosyaları Temizle):</span>
             <button class="btn-action" onclick="window.__clearAllCacheAndReload()" style="background:#b91c1c; color:#fff; font-weight:bold;">🧹 Önbelleği Sıfırla</button>
-          </div>
-          <div class="settings-row">
-            <span>Yerel Sunucu / VDS Kayıt Durumu:</span>
-            <span id="offlineStatusText" style="font-size:12px; font-weight:bold; color:#2e7d32;">✅ Canlı Senkronize</span>
           </div>
         </div>
 
@@ -1163,55 +1122,26 @@
     </div>
   </div>
 
-  <!-- Dedicated Standalone VDS Auth Modal (Login / Register / Switcher) -->
+  <!-- Account Switcher & Remember Login Modal -->
   <div class="modal-backdrop" id="accountModal">
-    <div class="simple-card" style="max-width: 460px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-        <h3 style="color:#9fe659; margin:0; font-size:16px;">🌾 VDS Özel Sunucu - Hesap İşlemleri</h3>
+    <div class="simple-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <h3 style="color:#9fe659;">👥 Hesap Yöneticisi & Otomatik Giriş</h3>
         <button class="window-btn" id="closeAccountBtn">✕</button>
       </div>
 
-      <!-- Tabs -->
-      <div style="display:flex; gap:8px; margin-bottom:14px; border-bottom:1px solid #2f5235; padding-bottom:8px;">
-        <button id="tabLoginBtn" class="btn-action active-tab" style="flex:1; justify-content:center; padding:6px 0; font-size:12px; font-weight:700;">🔑 Giriş Yap</button>
-        <button id="tabRegisterBtn" class="btn-action" style="flex:1; justify-content:center; padding:6px 0; font-size:12px; font-weight:700; background:#243e2a;">📝 Yeni Hesap Kaydı</button>
-      </div>
+      <p style="font-size:12px; color:#95b59e; margin-bottom:14px; line-height:1.4;">
+        Oturum çerezleri yerel olarak kalıcıdır (oturumunuz kapanmaz). Buradan varsayılan hesabınızı seçebilir ve hesaplar arası geçiş yapabilirsiniz.
+      </p>
 
-      <!-- Tab 1: Giriş Yap (Login) -->
-      <div id="tabLoginContent">
-        <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
-          <input type="text" id="loginUsername" class="select-dropdown" placeholder="Kullanıcı Adı" autocomplete="username" />
-          <input type="password" id="loginPassword" class="select-dropdown" placeholder="Şifre" autocomplete="current-password" />
-          <button class="btn-action" id="btnSubmitLogin" style="justify-content:center; background:#2e7d32; font-weight:800; padding:8px;">🚀 Hesaba Giriş Yap</button>
-          <button class="btn-action" id="btnSubmitReset" style="justify-content:center; background:#374151; font-size:11px; padding:6px; color:#d1d5db;" title="Bu hesabın şifresini VDS sunucuda sıfırlar ve doğrudan giriş yapar">🔄 Şifremi Sıfırla / Hesabımı Al</button>
-        </div>
+      <div id="accountsList"></div>
 
-        <div style="border-top:1px solid #2f5235; padding-top:10px; margin-top:10px;">
-          <div style="font-size:11px; color:#85a88e; margin-bottom:6px; font-weight:700;">KAYITLI / HAZIR HESAPLAR:</div>
-          <div id="accountsList" style="max-height:160px; overflow-y:auto;"></div>
-          <div style="text-align:center; margin-top:10px;">
-            <button type="button" onclick="window.__clearAllCacheAndReload()" style="background:transparent; border:none; color:#f87171; font-size:11px; cursor:pointer; text-decoration:underline;">🧹 Tarayıcı Önbelleğini Sıfırla (Bozuk Dosyaları Onar)</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Tab 2: Yeni Hesap Kaydı (Register) -->
-      <div id="tabRegisterContent" style="display:none;">
-        <div style="background:rgba(46, 125, 50, 0.2); border:1px solid #3d6a45; border-radius:6px; padding:10px; margin-bottom:12px; font-size:12px; color:#c4f796; line-height:1.4;">
-          ✨ <strong>VDS Özel Sunucu Temiz Başlangıç:</strong><br>
-          • <strong>2.500 Para</strong> &amp; <strong>20 Altın</strong>, 1. Seviye Çiftçi.<br>
-          • 6 Başlangıç tarlası hazır.<br>
-          • <strong>E-posta veya doğrulama kodu gerekmez!</strong> Sadece kullanıcı adı ve şifre girip doğrudan başlayabilirsiniz.
-        </div>
-
+      <div style="border-top:1px solid #2f5235; padding-top:12px; margin-top:12px;">
+        <h4 style="font-size:12px; color:#c4f796; margin-bottom:8px;">+ Yeni Hesap Ekle:</h4>
         <div style="display:flex; flex-direction:column; gap:8px;">
-          <input type="text" id="regUsername" class="select-dropdown" placeholder="Yeni Kullanıcı Adı (en az 3 karakter)" />
-          <input type="password" id="regPassword" class="select-dropdown" placeholder="Şifre (en az 4 karakter)" />
-          <button class="btn-action" id="btnSubmitRegister" style="justify-content:center; background:linear-gradient(180deg, #388e3c, #1b5e20); font-weight:800; padding:9px;">🎉 Kayıt Ol ve Çiftliğe Başla</button>
-          <button class="btn-action" id="btnRegReset" style="justify-content:center; background:#374151; font-size:11px; padding:6px; color:#d1d5db;" title="Kullanıcı adı daha önce oluşturulduysa şifresini günceller ve çiftliğe bağlanır">⚠️ Kullanıcı Zaten Mevcutsa: Şifreyi Güncelle &amp; Devral</button>
-        </div>
-        <div style="text-align:center; margin-top:10px;">
-          <button type="button" onclick="window.__clearAllCacheAndReload()" style="background:transparent; border:none; color:#f87171; font-size:11px; cursor:pointer; text-decoration:underline;">🧹 Tarayıcı Önbelleğini Sıfırla (Bozuk Dosyaları Onar)</button>
+          <input type="text" id="newAccountUser" class="select-dropdown" placeholder="Kullanıcı Adı" />
+          <input type="password" id="newAccountPass" class="select-dropdown" placeholder="Şifre (İsteğe bağlı)" />
+          <button class="btn-action" id="addAccountBtn" style="justify-content:center;">+ Hesabı Kaydet</button>
         </div>
       </div>
     </div>
@@ -1517,7 +1447,7 @@
     });
 
     // ========================================================
-    // 4. SÜRÜKLE-İŞLE & TOPLU TARLA İŞLEME (QoL SİSTEMİ)
+    // 4. SÜRÜKLE-İŞLE & TOPLU TARLA İŞLEME (CLUSTER HARVEST)
     // ========================================================
     let gridDragActive = true;
     let isLeftMouseDown = false;
@@ -1527,8 +1457,7 @@
     let lastClickY = -9999;
     let lastClickTime = 0;
 
-    window.clusterRadiusSetting = parseInt(localStorage.getItem('farmer_cluster_radius') || '1', 10);
-    var clusterRadiusSetting = window.clusterRadiusSetting;
+    let clusterRadiusSetting = parseInt(localStorage.getItem('farmer_cluster_radius') || '1', 10);
     let isClusterRunning = false;
 
     const dragStatusBadge = document.getElementById('dragStatusBadge');
@@ -1537,20 +1466,16 @@
 
     function toggleDragAssist() {
       gridDragActive = !gridDragActive;
-      if (dragStatusBadge) {
-        dragStatusBadge.classList.toggle('active-mode', gridDragActive);
-        dragStatusBadge.textContent = gridDragActive ? '⚡ Sürükle: AÇIK' : '⚡ Sürükle: KAPALI';
-      }
-      if (settingDragToggle) {
-        settingDragToggle.classList.toggle('active', gridDragActive);
-        settingDragToggle.textContent = gridDragActive ? 'AÇIK' : 'KAPALI';
-      }
+      dragStatusBadge.classList.toggle('active-mode', gridDragActive);
+      dragStatusBadge.textContent = gridDragActive ? '⚡ Sürükle: AÇIK' : '⚡ Sürükle: KAPALI';
+      settingDragToggle.classList.toggle('active', gridDragActive);
+      settingDragToggle.textContent = gridDragActive ? 'AÇIK' : 'KAPALI';
       showToast(gridDragActive 
-        ? 'Sürükle-İşle Aktif! (Sol tık basılı tutup sürükleyerek tarlaları işle)'
+        ? 'Sürükle-İşle Aktif! (Sol tık basılı tutup sürükleyerek tarlaları işle. Gezinmek için Sağ Tıkla sürükle)'
         : 'Standart Tıklama Moduna Dönüldü');
     }
-    if (dragStatusBadge) dragStatusBadge.addEventListener('click', toggleDragAssist);
-    if (settingDragToggle) settingDragToggle.addEventListener('click', toggleDragAssist);
+    dragStatusBadge.addEventListener('click', toggleDragAssist);
+    settingDragToggle.addEventListener('click', toggleDragAssist);
 
     if (clusterBadge) {
       clusterBadge.addEventListener('click', () => {
@@ -1761,7 +1686,7 @@
 
       if (isLeftMouseDown && gridDragActive) {
         const dist = Math.hypot(e.clientX - lastClickX, e.clientY - lastClickY);
-        // Sadece fare tarlalar üzerinde basılı tutulup sürüklendiğinde tetiklenir
+        // Only trigger multi-tile assist when actively dragging across tiles
         if (dist >= 20) {
           const now = performance.now();
           if (now - lastClickTime >= 35) {
@@ -2251,48 +2176,13 @@
     // ========================================================
     // 11. MULTI-ACCOUNT SWITCHER & REMEMBER LOGIN
     // ========================================================
-    // 11. STANDALONE VDS AUTH & MULTI-ACCOUNT CONTROLLER
-    // ========================================================
     const accountModal = document.getElementById('accountModal');
     const closeAccountBtn = document.getElementById('closeAccountBtn');
     const accountsList = document.getElementById('accountsList');
+    const addAccountBtn = document.getElementById('addAccountBtn');
+    const newAccountUser = document.getElementById('newAccountUser');
+    const newAccountPass = document.getElementById('newAccountPass');
     const btnOpenAccountFromSettings = document.getElementById('btnOpenAccountFromSettings');
-    const quickAccountBtn = document.getElementById('quickAccountBtn');
-    const currentAccountBadge = document.getElementById('currentAccountBadge');
-
-    const tabLoginBtn = document.getElementById('tabLoginBtn');
-    const tabRegisterBtn = document.getElementById('tabRegisterBtn');
-    const tabLoginContent = document.getElementById('tabLoginContent');
-    const tabRegisterContent = document.getElementById('tabRegisterContent');
-
-    const loginUsername = document.getElementById('loginUsername');
-    const loginPassword = document.getElementById('loginPassword');
-    const btnSubmitLogin = document.getElementById('btnSubmitLogin');
-
-    const regUsername = document.getElementById('regUsername');
-    const regPassword = document.getElementById('regPassword');
-    const btnSubmitRegister = document.getElementById('btnSubmitRegister');
-
-    // Tab switcher
-    if (tabLoginBtn && tabRegisterBtn) {
-      tabLoginBtn.addEventListener('click', () => {
-        tabLoginBtn.classList.add('active-tab');
-        tabLoginBtn.style.background = '#2e7d32';
-        tabRegisterBtn.classList.remove('active-tab');
-        tabRegisterBtn.style.background = '#243e2a';
-        tabLoginContent.style.display = 'block';
-        tabRegisterContent.style.display = 'none';
-      });
-
-      tabRegisterBtn.addEventListener('click', () => {
-        tabRegisterBtn.classList.add('active-tab');
-        tabRegisterBtn.style.background = '#2e7d32';
-        tabLoginBtn.classList.remove('active-tab');
-        tabLoginBtn.style.background = '#243e2a';
-        tabRegisterContent.style.display = 'block';
-        tabLoginContent.style.display = 'none';
-      });
-    }
 
     function getAccounts() {
       try { return JSON.parse(localStorage.getItem('farmer_accounts_v2') || '[]'); } catch(e) { return []; }
@@ -2301,18 +2191,42 @@
       localStorage.setItem('farmer_accounts_v2', JSON.stringify(accs));
     }
 
-    function updateHudAccountBadge() {
-      if (!currentAccountBadge) return;
-      const lastUser = localStorage.getItem('farmer_last_user');
-      if (lastUser) {
-        currentAccountBadge.textContent = lastUser;
-      } else {
-        const accs = getAccounts();
-        const def = accs.find(a => a.isDefault) || accs[0];
-        currentAccountBadge.textContent = def ? def.username : 'Giriş Yap';
+    async function syncAccountsWithServer() {
+      try {
+        const res = await fetch('/api/accounts');
+        if (res.ok) {
+          const serverAccs = await res.json();
+          if (Array.isArray(serverAccs)) {
+            const localAccs = getAccounts();
+            const merged = [...serverAccs];
+            for (const la of localAccs) {
+              const existing = merged.find(m => m.username.toLowerCase() === la.username.toLowerCase());
+              if (!existing) {
+                merged.push(la);
+                fetch('/api/accounts', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ action: 'save', username: la.username, password: la.password || '', isDefault: la.isDefault })
+                }).catch(() => {});
+              } else if (la.password && !existing.password) {
+                existing.password = la.password;
+                fetch('/api/accounts', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ action: 'save', username: existing.username, password: la.password, isDefault: existing.isDefault })
+                }).catch(() => {});
+              }
+            }
+            saveAccounts(merged);
+            if (typeof renderAccounts === 'function') renderAccounts();
+            return merged;
+          }
+        }
+      } catch(e) {
+        console.warn('VDS hesap senkronizasyon hatası:', e);
       }
+      return getAccounts();
     }
-    updateHudAccountBadge();
 
     window.__captureLoginAccount = function(username, password) {
       if (!username) return;
@@ -2332,24 +2246,32 @@
       }
       saveAccounts(accs);
       localStorage.setItem('farmer_last_user', username);
-      updateHudAccountBadge();
       if (typeof renderAccounts === 'function') renderAccounts();
+
+      // VDS Sunucuya kaydet (Farklı cihazlardan / bilgisayarlardan erişim için)
+      fetch('/api/accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'save', username: username, password: password || '', isDefault: true })
+      }).catch(() => {});
     };
 
-    // Login Action
-    async function executeLogin(username, password) {
-      if (!username) {
-        showToast('⚠️ Lütfen kullanıcı adınızı girin.');
+    window.loginWithAccount = async function(idx) {
+      const accs = getAccounts();
+      const acc = accs[idx];
+      if (!acc) return;
+      if (!acc.password) {
+        showToast('⚠️ Bu hesap için kayıtlı şifre yok. Lütfen şifrenizi girip kaydedin.');
         return;
       }
-      showToast(`🌾 ${username} hesabına giriş yapılıyor...`);
+      showToast(`🌾 ${acc.username} hesabına giriş yapılıyor...`);
       try {
         const res = await fetch('/game/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            username: username,
-            password: password,
+            username: acc.username,
+            password: acc.password,
             clientId: '391616009590603778'
           })
         });
@@ -2358,147 +2280,35 @@
           const session = {
             idToken: data.idToken,
             refreshToken: data.refreshToken,
-            expiresAt: Date.now() + (data.expiresIn || 86400 * 30) * 1000,
-            loginName: username
+            expiresAt: Date.now() + (data.expiresIn || 86400) * 1000,
+            loginName: acc.username
           };
           localStorage.setItem('vp_website_session', JSON.stringify(session));
-          localStorage.setItem('farmer_last_user', username);
-          window.__captureLoginAccount(username, password);
+          localStorage.setItem('farmer_last_user', acc.username);
+          accs.forEach((a, i) => a.isDefault = (i === idx));
+          saveAccounts(accs);
+          renderAccounts();
+
+          // VDS üzerinde varsayılan hesabı güncelle
+          fetch('/api/accounts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'set_default', username: acc.username })
+          }).catch(() => {});
+
           showToast(`✅ Giriş başarılı! Oyun başlatılıyor...`);
           setTimeout(() => location.reload(), 600);
         } else {
-          showToast(`❌ Giriş başarısız: ${data.message || 'Hatalı şifre veya kullanıcı'}`);
+          showToast(`❌ Giriş başarısız: ${data.message || 'Geçersiz şifre veya kullanıcı'}`);
         }
       } catch(err) {
         showToast(`❌ Giriş hatası: ${err.message}`);
       }
-    }
-
-    // Register Action
-    async function executeRegister(username, password) {
-      if (!username || username.length < 3) {
-        showToast('⚠️ Kullanıcı adı en az 3 karakter olmalıdır.');
-        return;
-      }
-      if (!password || password.length < 4) {
-        showToast('⚠️ Şifre en az 4 karakter olmalıdır.');
-        return;
-      }
-      showToast(`🌾 ${username} için yeni çiftlik oluşturuluyor...`);
-      try {
-        const res = await fetch('/game/api/auth/register', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            username: username,
-            password: password
-          })
-        });
-        const data = await res.json();
-        if (res.ok && data && data.idToken) {
-          const session = {
-            idToken: data.idToken,
-            refreshToken: data.refreshToken,
-            expiresAt: Date.now() + (data.expiresIn || 86400 * 30) * 1000,
-            loginName: username
-          };
-          localStorage.setItem('vp_website_session', JSON.stringify(session));
-          localStorage.setItem('farmer_last_user', username);
-          window.__captureLoginAccount(username, password);
-          showToast(`🎉 Kayıt başarılı! Çiftliğiniz oluşturuldu, bağlanılıyor...`);
-          setTimeout(() => location.reload(), 800);
-        } else {
-          if (data && (data.user_exists || (data.message && data.message.includes('alınmış')))) {
-            showToast(`⚠️ Bu kullanıcı adı zaten kayıtlı! 'Şifreyi Güncelle & Devral' butonuna basarak giriş yapabilirsiniz.`);
-          } else {
-            showToast(`❌ Kayıt başarısız: ${data.message || 'Kullanıcı adı kullanımda olabilir'}`);
-          }
-        }
-      } catch(err) {
-        showToast(`❌ Kayıt hatası: ${err.message}`);
-      }
-    }
-
-    async function executeResetPassword(username, password) {
-      if (!username || username.length < 3) {
-        showToast('⚠️ Lütfen kullanıcı adınızı girin (en az 3 karakter).');
-        return;
-      }
-      if (!password || password.length < 4) {
-        showToast('⚠️ Yeni şifre en az 4 karakter olmalıdır.');
-        return;
-      }
-      showToast(`🌾 ${username} için şifre güncelleniyor...`);
-      try {
-        const res = await fetch('/game/api/auth/reset_password', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: username, password: password })
-        });
-        const data = await res.json();
-        if (res.ok && data && data.idToken) {
-          const session = {
-            idToken: data.idToken,
-            refreshToken: data.refreshToken,
-            expiresAt: Date.now() + (data.expiresIn || 86400 * 30) * 1000,
-            loginName: username
-          };
-          localStorage.setItem('vp_website_session', JSON.stringify(session));
-          localStorage.setItem('farmer_last_user', username);
-          window.__captureLoginAccount(username, password);
-          showToast(`🎉 Şifre güncellendi ve giriş yapıldı! Yükleniyor...`);
-          setTimeout(() => location.reload(), 800);
-        } else {
-          showToast(`❌ Hata: ${data.message || 'İşlem gerçekleştirilemedi'}`);
-        }
-      } catch(err) {
-        showToast(`❌ Bağlantı hatası: ${err.message}`);
-      }
-    }
-
-    if (btnSubmitLogin) {
-      btnSubmitLogin.addEventListener('click', () => {
-        const u = loginUsername.value.trim();
-        const p = loginPassword.value.trim();
-        executeLogin(u, p);
-      });
-    }
-
-    const btnSubmitReset = document.getElementById('btnSubmitReset');
-    if (btnSubmitReset) {
-      btnSubmitReset.addEventListener('click', () => {
-        const u = loginUsername.value.trim();
-        const p = loginPassword.value.trim();
-        executeResetPassword(u, p);
-      });
-    }
-
-    if (btnSubmitRegister) {
-      btnSubmitRegister.addEventListener('click', () => {
-        const u = regUsername.value.trim();
-        const p = regPassword.value.trim();
-        executeRegister(u, p);
-      });
-    }
-
-    const btnRegReset = document.getElementById('btnRegReset');
-    if (btnRegReset) {
-      btnRegReset.addEventListener('click', () => {
-        const u = regUsername.value.trim();
-        const p = regPassword.value.trim();
-        executeResetPassword(u, p);
-      });
-    }
-
-    window.loginWithAccount = async function(idx) {
-      const accs = getAccounts();
-      const acc = accs[idx];
-      if (!acc) return;
-      await executeLogin(acc.username, acc.password);
     };
 
     async function attemptAutoLogin() {
-      const accs = getAccounts();
+      // Önce VDS sunucusundan kayıtlı hesapları çek (başka PC'den girildiğinde hazır olması için)
+      const accs = await syncAccountsWithServer();
       const def = accs.find(a => a.isDefault) || accs[0];
       if (!def || !def.username || !def.password) return;
 
@@ -2513,7 +2323,7 @@
         }
       } catch(e) {}
 
-      console.log('🌾 Bellekten otomatik giriş yapılıyor:', def.username);
+      console.log('🌾 Bellekten / VDS sunucudan otomatik giriş yapılıyor:', def.username);
       try {
         const res = await fetch('/game/api/auth/login', {
           method: 'POST',
@@ -2530,20 +2340,14 @@
             const session = {
               idToken: data.idToken,
               refreshToken: data.refreshToken,
-              expiresAt: Date.now() + (data.expiresIn || 86400 * 30) * 1000,
+              expiresAt: Date.now() + (data.expiresIn || 86400) * 1000,
               loginName: def.username
             };
             localStorage.setItem('vp_website_session', JSON.stringify(session));
             localStorage.setItem('farmer_last_user', def.username);
             window.__gameAuthToken = 'Bearer ' + data.idToken;
-            updateHudAccountBadge();
-            showToast(`🌾 Giriş Yapıldı: ${def.username}`);
+            showToast(`🌾 Otomatik Giriş Yapıldı: ${def.username}`);
           }
-        } else {
-          // If server rejects auto-login (e.g. changed password or non-existent user), clear session and show modal
-          localStorage.removeItem('vp_website_session');
-          if (typeof renderAccounts === 'function') renderAccounts();
-          if (accountModal) accountModal.classList.add('active');
         }
       } catch(e) {
         console.warn('Otomatik giriş denemesi:', e);
@@ -2556,7 +2360,7 @@
       const accs = getAccounts();
       accountsList.innerHTML = '';
       if (accs.length === 0) {
-        accountsList.innerHTML = '<p style="font-size:12px; color:#888;">Henüz kayıtlı hesap yok. Yukarıdan giriş yapabilir veya Yeni Hesap sekmesinden kayıt olabilirsiniz.</p>';
+        accountsList.innerHTML = '<p style="font-size:12px; color:#888;">Henüz kayıtlı hesap yok. Oyuna giriş yaptığınızda hesabınız buraya ve VDS sunucusuna otomatik kaydedilir.</p>';
         return;
       }
       accs.forEach((acc, idx) => {
@@ -2569,7 +2373,7 @@
           </div>
           <div style="display:flex; gap:6px;">
             <button class="btn-action" style="padding:3px 8px; font-size:11px; background:#2e7d32;" onclick="loginWithAccount(${idx})">🚀 Giriş Yap</button>
-            ${!acc.isDefault ? `<button class="btn-action" style="padding:3px 8px; font-size:11px;" onclick="setDefaultAccount(${idx})">⭐ Varsayılan</button>` : ''}
+            ${!acc.isDefault ? `<button class="btn-action" style="padding:3px 8px; font-size:11px;" onclick="setDefaultAccount(${idx})">⭐ Varsayılan Yap</button>` : ''}
             <button class="btn-action" style="padding:3px 8px; font-size:11px; background:#a33;" onclick="deleteAccount(${idx})">🗑️</button>
           </div>
         `;
@@ -2579,63 +2383,50 @@
 
     window.setDefaultAccount = function(idx) {
       const accs = getAccounts();
+      if (!accs[idx]) return;
       accs.forEach((a, i) => a.isDefault = (i === idx));
       saveAccounts(accs);
       renderAccounts();
-      updateHudAccountBadge();
       showToast(`⭐ Varsayılan hesap ayarlandı: ${accs[idx].username}`);
+      fetch('/api/accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'set_default', username: accs[idx].username })
+      }).catch(() => {});
     };
 
     window.deleteAccount = function(idx) {
       const accs = getAccounts();
+      if (!accs[idx]) return;
+      const delUser = accs[idx].username;
       accs.splice(idx, 1);
+      if (accs.length > 0 && !accs.some(a => a.isDefault)) accs[0].isDefault = true;
       saveAccounts(accs);
       renderAccounts();
-      updateHudAccountBadge();
+      fetch('/api/accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'delete', username: delUser })
+      }).catch(() => {});
     };
 
-    if (quickAccountBtn) {
-      quickAccountBtn.addEventListener('click', () => {
-        renderAccounts();
-        accountModal.classList.add('active');
-      });
-    }
-
-    btnOpenAccountFromSettings.addEventListener('click', () => {
+    btnOpenAccountFromSettings.addEventListener('click', async () => {
+      await syncAccountsWithServer();
       renderAccounts();
       accountModal.classList.add('active');
       settingsModal.classList.remove('active');
     });
     closeAccountBtn.addEventListener('click', () => accountModal.classList.remove('active'));
-
-    // Automatically prompt modal if no valid user session exists
-    setTimeout(() => {
-      const session = localStorage.getItem('vp_website_session');
-      let isValidSession = false;
-      if (session) {
-        try {
-          const sess = JSON.parse(session);
-          if (sess && sess.idToken && sess.expiresAt > Date.now()) {
-            isValidSession = true;
-          }
-        } catch(e) {}
-      }
-
-      // If active session cookie exists on VDS, accept session
-      if (!isValidSession && document.cookie.includes('active_user=')) {
-        isValidSession = true;
-      }
-
-      if (!isValidSession) {
-        renderAccounts();
-        accountModal.classList.add('active');
-        // Switch to Register tab automatically if no accounts saved
-        const accs = getAccounts();
-        if (accs.length === 0 && tabRegisterBtn) {
-          tabRegisterBtn.click();
-        }
-      }
-    }, 300);
+    addAccountBtn.addEventListener('click', () => {
+      const name = newAccountUser.value.trim();
+      const pass = newAccountPass.value.trim();
+      if (!name) return;
+      window.__captureLoginAccount(name, pass);
+      newAccountUser.value = '';
+      newAccountPass.value = '';
+      renderAccounts();
+      showToast(`Hesap eklendi: ${name}`);
+    });
 
     // ========================================================
     // 12. OFFLINE BACKUP SYSTEM & WHEEL OF FORTUNE 5X BOOST MODAL
@@ -2668,13 +2459,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ nickname: user })
         });
-        const text = await res.text();
-        let data;
-        try {
-          data = JSON.parse(text);
-        } catch(err) {
-          throw new Error(`Sunucu geçersiz yanıt verdi (HTTP ${res.status}): ${text.slice(0, 80)}`);
-        }
+        const data = await res.json();
         if (data.status === 'ok') {
           if (offlineStatusText) {
             offlineStatusText.textContent = `✅ Kaydedildi (${data.tiles_count || 64} Tarla, ${data.saved_at.split(' ')[1]})`;
@@ -2694,181 +2479,14 @@
     if (quickBackupBtn) quickBackupBtn.addEventListener('click', () => backupFarmData(true));
     if (btnBackupFarm) btnBackupFarm.addEventListener('click', () => backupFarmData(true));
 
-    const quickGoldBtn = document.getElementById('quickGoldBtn');
-    const btnAddTestGold = document.getElementById('btnAddTestGold');
-
-    function patchGameMemoryGold(newGold = 50000, newMoney = 100000) {
-      try {
-        const mod = (window.unityInstance && window.unityInstance.Module) || window.Module;
-        if (!mod || !mod.HEAPU8 || !mod.HEAP32) {
-          console.log('🌾 [MEMORY] Unity henüz yüklenmedi veya Module erişilemiyor');
-          return false;
-        }
-        const u8 = mod.HEAPU8;
-        const u32 = mod.HEAP32;
-        const targetNick = localStorage.getItem('farmer_last_user') || 'Noxaren';
-        const nickBytes = new TextEncoder().encode(targetNick);
-
-        let matchCount = 0;
-        let modified = false;
-
-        for (let i = 0; i < u8.length - 64; i += 4) {
-          let match = true;
-          for (let j = 0; j < nickBytes.length; j++) {
-            if (u8[i + j] !== nickBytes[j]) { match = false; break; }
-          }
-          if (match) {
-            matchCount++;
-            const wordIdx = Math.floor(i / 4);
-            for (let offset = -16; offset <= 24; offset++) {
-              const idx = wordIdx + offset;
-              if (idx >= 0 && idx < u32.length) {
-                const val = u32[idx];
-                if (val >= 1 && val <= 10) {
-                  u32[idx] = newGold;
-                  modified = true;
-                  console.log(`🌾 [MEMORY] Altın güncellendi (adres: ${idx * 4}, eski: ${val}) -> ${newGold}`);
-                }
-                if (val >= 2500 && val <= 3500) {
-                  u32[idx] = newMoney;
-                  modified = true;
-                  console.log(`🌾 [MEMORY] Para güncellendi (adres: ${idx * 4}, eski: ${val}) -> ${newMoney}`);
-                }
-              }
-            }
-          }
-        }
-        return modified;
-      } catch(err) {
-        console.warn('Memory patch error:', err);
-        return false;
-      }
-    }
-
-    function getActiveUser() {
-      if (window.__activeUsername) return window.__activeUsername;
-      const match = document.cookie.match(/active_user=([^;]+)/);
-      if (match) return decodeURIComponent(match[1]);
-      const last = localStorage.getItem('farmer_last_user');
-      if (last) return last;
-      const badge = document.getElementById('currentAccountBadge')?.textContent;
-      if (badge && badge !== 'Hesap' && badge !== 'Giriş Yap') return badge;
-      const accs = getAccounts();
-      const def = accs.find(a => a.isDefault) || accs[0];
-      if (def && def.username) return def.username;
-      return 'Noxaren';
-    }
-
-    async function addTestGold(goldAmount = 5000) {
-      try {
-        showToast('⏳ Altın ekleniyor...');
-        const user = getActiveUser();
-        const res = await fetch('/api/offline/add_gold', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ nickname: user, gold: goldAmount })
-        });
-        const data = await res.json();
-        if (data.status === 'ok') {
-          patchGameMemoryGold(data.total_gold, data.total_money);
-          showToast(`💰 +${goldAmount.toLocaleString()} Altın eklendi! (Toplam: ${data.total_gold})`);
-        } else {
-          showToast(`❌ Hata: ${data.message}`);
-        }
-      } catch(e) {
-        showToast(`❌ Altın ekleme hatası: ${e.message}`);
-      }
-    }
-
-    async function addTestMoney(moneyAmount = 25000) {
-      try {
-        showToast('⏳ Para ekleniyor...');
-        const user = getActiveUser();
-        const res = await fetch('/api/offline/add_money', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ nickname: user, money: moneyAmount })
-        });
-        const data = await res.json();
-        if (data.status === 'ok') {
-          patchGameMemoryGold(data.total_gold, data.total_money);
-          showToast(`💵 +${moneyAmount.toLocaleString()} Para eklendi! (Toplam: ${data.total_money})`);
-        } else {
-          showToast(`❌ Hata: ${data.message}`);
-        }
-      } catch(e) {
-        showToast(`❌ Para ekleme hatası: ${e.message}`);
-      }
-    }
-
-    async function addTestXp(xpAmount = 1000) {
-      try {
-        showToast('⏳ XP ekleniyor...');
-        const user = getActiveUser();
-        const res = await fetch('/api/offline/add_xp', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ nickname: user, xp: xpAmount })
-        });
-        const data = await res.json();
-        if (data.status === 'ok') {
-          showToast(`⭐ +${xpAmount.toLocaleString()} XP eklendi! (Yeni Seviye: ${data.level})`);
-        } else {
-          showToast(`❌ Hata: ${data.message}`);
-        }
-      } catch(e) {
-        showToast(`❌ XP ekleme hatası: ${e.message}`);
-      }
-    }
-
-    const quickMoneyBtn = document.getElementById('quickMoneyBtn');
-    const quickXpBtn = document.getElementById('quickXpBtn');
-    const btnAddTestMoney = document.getElementById('btnAddTestMoney');
-    const btnAddTestXP = document.getElementById('btnAddTestXP');
-    if (btnAddTestGold) btnAddTestGold.addEventListener('click', () => addTestGold(5000));
-    if (btnAddTestMoney) btnAddTestMoney.addEventListener('click', () => addTestMoney(25000));
-    if (btnAddTestXP) btnAddTestXP.addEventListener('click', () => addTestXp(1000));
-    if (quickGoldBtn) quickGoldBtn.addEventListener('click', () => addTestGold(5000));
-    if (quickMoneyBtn) quickMoneyBtn.addEventListener('click', () => addTestMoney(25000));
-    if (quickXpBtn) quickXpBtn.addEventListener('click', () => addTestXp(1000));
-
-    const btnToggleOfflineMode = document.getElementById('btnToggleOfflineMode');
-    if (btnToggleOfflineMode) {
-      btnToggleOfflineMode.addEventListener('click', async () => {
-        try {
-          const res = await fetch('/api/offline/toggle', { method: 'POST' });
-          const data = await res.json();
-          if (data.offline_mode) {
-            showToast('🏕️ Tek Kişilik Çevrimdışı (Offline) Moduna Geçildi! Yenileniyor...');
-          } else {
-            showToast('🌐 Canlı Resmi Sunucu Moduna Geçildi! Yenileniyor...');
-          }
-          setTimeout(() => location.reload(), 800);
-        } catch(e) {
-          showToast(`❌ Mod değiştirme hatası: ${e.message}`);
-        }
-      });
-    }
-
-    // Auto-save every 30 seconds in background (Kullanıcı tercihi: 30s)
-    setInterval(() => backupFarmData(false), 30000);
+    // Auto-save every 5 minutes in background
+    setInterval(() => backupFarmData(false), 300000);
 
     // Initial status check
     async function checkOfflineStatus() {
       try {
         const res = await fetch('/api/offline/status');
         const data = await res.json();
-        if (btnToggleOfflineMode) {
-          if (data.offline_mode) {
-            btnToggleOfflineMode.textContent = '🏕️ Tek Kişilik (Offline Aktif)';
-            btnToggleOfflineMode.style.background = '#2e7d32';
-            btnToggleOfflineMode.style.color = '#fff';
-          } else {
-            btnToggleOfflineMode.textContent = '🌐 Canlı Sunucu (Online)';
-            btnToggleOfflineMode.style.background = '#e67e22';
-            btnToggleOfflineMode.style.color = '#fff';
-          }
-        }
         if (data.has_savegame && data.save_info && offlineStatusText) {
           offlineStatusText.textContent = `✅ Yerel Kayıt Mevcut (${data.save_info.tiles_count} Tarla, ${data.save_info.nickname})`;
           offlineStatusText.style.color = '#2e7d32';
