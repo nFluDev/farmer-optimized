@@ -419,7 +419,21 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
 
             # Handshake successful (101 Switching Protocols), forward to client
             self.connection.sendall(header_part + b"\r\n\r\n")
+
+            # Setup packet recorder session
+            session_dir = os.path.join(BASE_DIR, "recorded_packets", f"session_{int(time.time())}")
+            os.makedirs(session_dir, exist_ok=True)
+            pkt_idx = 0
+
             if remaining:
+                pkt_idx += 1
+                pkt_file = os.path.join(session_dir, f"{pkt_idx:04d}_S2C_{len(remaining)}b.bin")
+                try:
+                    with open(pkt_file, "wb") as f:
+                        f.write(remaining)
+                except Exception:
+                    pass
+                self.log_message(f"📦 [S2C #{pkt_idx}] {len(remaining)} bytes (Handshake payload)")
                 self.connection.sendall(remaining)
 
             # Bidirectional pipe
@@ -433,12 +447,33 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                 if not r:
                     continue
                 for s in r:
-                    other = remote_ssl if s is client_sock else client_sock
+                    is_s2c = (s is remote_ssl)
+                    other = client_sock if is_s2c else remote_ssl
+                    direction = "S2C" if is_s2c else "C2S"
                     try:
                         while True:
                             data = s.recv(65536)
                             if not data:
                                 return
+                            pkt_idx += 1
+                            pkt_file = os.path.join(session_dir, f"{pkt_idx:04d}_{direction}_{len(data)}b.bin")
+                            try:
+                                with open(pkt_file, "wb") as f:
+                                    f.write(data)
+                            except Exception:
+                                pass
+
+                            # Capture official world template
+                            if is_s2c and len(data) > 10000:
+                                template_file = os.path.join(OFFLINE_DIR, "official_subscribe_template.bin")
+                                try:
+                                    with open(template_file, "wb") as f:
+                                        f.write(data)
+                                    self.log_message(f"🌟 [TEMPLATE CAPTURED] Saved official SubscribeApplied template ({len(data)} bytes) to {template_file}!")
+                                except Exception:
+                                    pass
+
+                            self.log_message(f"📦 [{direction} #{pkt_idx}] {len(data)} bytes")
                             other.sendall(data)
                             if not (hasattr(s, 'pending') and s.pending() > 0):
                                 break
