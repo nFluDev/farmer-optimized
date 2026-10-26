@@ -37,6 +37,7 @@ USERS_FILE = os.path.join(OFFLINE_DIR, "users.json")
 IS_OFFLINE_MODE = True # Standalone Private Server enabled by default
 REMOTE_HOST = "https://farmerreborn.de"
 LAST_AUTH_HEADER = None
+LAST_LOGGED_IN_USER = None
 DEFAULT_PLAYER_IDENTITY = "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9"
 DEFAULT_PLAYER_IDENTITY_BYTES = bytes.fromhex("a9e86f28720b66d4df70c58bedc14058d1a56ab43b0e9b90431d118a183600c2")
 
@@ -81,6 +82,30 @@ try:
         for c in json.load(f):
             CROPS_BY_ID[c["crop_id"]] = c
 except Exception as e:
+    pass
+
+TREES_BY_ID = {}
+try:
+    with open(os.path.join(OFFLINE_DIR, "tree_config.json"), "r", encoding="utf-8") as f:
+        for t in json.load(f):
+            TREES_BY_ID[t["tree_id"]] = t
+except Exception:
+    pass
+
+ANIMALS_BY_ID = {}
+try:
+    with open(os.path.join(OFFLINE_DIR, "animal_config.json"), "r", encoding="utf-8") as f:
+        for a in json.load(f):
+            ANIMALS_BY_ID[a["animal_id"]] = a
+except Exception:
+    pass
+
+DECORATIONS_BY_ID = {}
+try:
+    with open(os.path.join(OFFLINE_DIR, "decoration_config.json"), "r", encoding="utf-8") as f:
+        for d in json.load(f):
+            DECORATIONS_BY_ID[d["decoration_id"]] = d
+except Exception:
     pass
 
 EXPANSIONS_CONFIG = [
@@ -179,8 +204,11 @@ def save_user_save(save_data, username=None):
         return False
 
 def make_starter_tile(tile_id, owner_id_hex, r, c, crop_id=0, field_state=1, object_id=1, object_type=0, finish_time=0, size_row=1, size_col=1):
-    clean_id = (owner_id_hex[2:] if owner_id_hex.startswith('0x') else owner_id_hex).lower().ljust(64, '0')[:64]
-    id_bytes = bytes.fromhex(clean_id)
+    if isinstance(owner_id_hex, (bytes, bytearray)) and len(owner_id_hex) == 32:
+        id_bytes = bytes(owner_id_hex)
+    else:
+        clean_id = (str(owner_id_hex)[2:] if str(owner_id_hex).startswith('0x') else str(owner_id_hex)).lower().ljust(64, '0')[:64]
+        id_bytes = bytes.fromhex(clean_id)[::-1]
     b = bytearray()
     b.extend(struct.pack('<Q', tile_id))           # 0: id (8)
     b.extend(id_bytes)                             # 1: owner_id (32)
@@ -288,7 +316,7 @@ def make_heartbeat_packet():
     pkt.extend(struct.pack('<Q', now_micros - 1000000))
     return bytes(pkt)
 
-def make_resources_row(ident_bytes, spin_tickets=1, money_spin_tickets=1):
+def make_resources_row(ident_bytes, spin_tickets=1, money_spin_tickets=1, pass_xp=0):
     res_path = os.path.join(OFFLINE_DIR, "resources_template_row.bin")
     if os.path.exists(res_path):
         with open(res_path, 'rb') as f:
@@ -297,6 +325,7 @@ def make_resources_row(ident_bytes, spin_tickets=1, money_spin_tickets=1):
         res = bytearray(147)
     res[:32] = ident_bytes
     res[72:76] = struct.pack('<i', int(spin_tickets))
+    res[76:80] = struct.pack('<i', int(pass_xp))
     res[131:135] = struct.pack('<i', int(money_spin_tickets))
     return bytes(res)
 
@@ -321,6 +350,47 @@ def make_player_presence(ident_bytes, username, r=16, c=16, target_r=16, target_
         struct.pack_into('<QQQ', pp, 84, move_time, 0, move_time + 1000)
     return bytes(pp)
 
+def make_quest_slot_row(quest_id, ident_bytes, slot, template_id, progress, goal, rarity, reward_type_tag, reward_amount, cooldown_until=0, expires_at=0):
+    b = bytearray()
+    b.extend(struct.pack('<Q', int(quest_id)))           # 0: id (8)
+    b.extend(ident_bytes)                               # 1: identity (32)
+    b.extend(struct.pack('<B', int(slot)))               # 2: slot (1)
+    b.extend(struct.pack('<H', int(template_id)))        # 3: questTemplateId (2)
+    b.extend(struct.pack('<i', int(progress)))           # 4: progress (4)
+    b.extend(struct.pack('<I', 2) + b'[]')               # 5: progressIds: "[]" (6)
+    b.extend(struct.pack('<i', int(goal)))               # 6: goal (4)
+    b.extend(struct.pack('<B', int(rarity)))             # 7: rarity (1)
+    b.extend(struct.pack('<B', int(reward_type_tag)))    # 8: rewardType (1)
+    b.extend(struct.pack('<i', int(reward_amount)))      # 9: rewardAmount (4)
+    b.extend(struct.pack('<Q', int(cooldown_until)))     # 10: cooldownUntil (8)
+    b.extend(struct.pack('<Q', int(expires_at)))         # 11: expiresAt (8)
+    return bytes(b)
+
+def generate_random_quest(quest_id, slot, level=1):
+    tmpl_choices = [
+        (1, 'harvest_animal', 1, 0, (6, 15), (500, 1500)),
+        (2, 'harvest_animal', 3, 1, (10, 20), (2, 5)),
+        (3, 'harvest_animal', 2, 3, (5, 12), (15, 30)),
+        (5, 'harvest_tree', 2, 0, (6, 16), (400, 1200)),
+        (6, 'harvest_tree', 3, 12, (8, 18), (1, 1)),
+    ]
+    tmpl_id, ttc, rarity, rw_type, (g_min, g_max), (r_min, r_max) = random.choice(tmpl_choices)
+    goal = random.randint(g_min, g_max)
+    reward_amt = random.randint(r_min, r_max)
+    return {
+        "id": quest_id,
+        "slot": slot,
+        "quest_template_id": tmpl_id,
+        "progress": 0,
+        "goal": goal,
+        "rarity": rarity,
+        "reward_type": rw_type,
+        "reward_amount": reward_amt,
+        "type_to_collect": ttc,
+        "cooldown_until": 0,
+        "expires_at": 0
+    }
+
 def build_tag4(tables):
     if not tables:
         return b''
@@ -333,7 +403,7 @@ def build_tag4(tables):
     for item in tables:
         if len(item) == 3:
             tname, row_len, insert_data = item
-            delete_data = insert_data
+            delete_data = b''
         else:
             tname, row_len, insert_data, delete_data = item
         if tname == b'player_presence':
@@ -345,7 +415,9 @@ def build_tag4(tables):
             qs_groups[1].append((tname, row_len, insert_data, delete_data))
 
     pkt.extend(struct.pack('<I', len(qs_groups)))
-    for qs_id, tbl_list in qs_groups.items():
+    for qs_id in sorted(qs_groups.keys()):
+        tbl_list = qs_groups[qs_id]
+        tbl_list.sort(key=lambda x: x[0])
         pkt.extend(struct.pack('<I', qs_id))
         pkt.extend(struct.pack('<I', len(tbl_list)))
         for tname, row_len, insert_data, delete_data in tbl_list:
@@ -387,7 +459,7 @@ def build_tag6(req_id, tables=None):
     for item in tables:
         if len(item) == 3:
             tname, row_len, insert_data = item
-            delete_data = insert_data
+            delete_data = b''
         else:
             tname, row_len, insert_data, delete_data = item
         if tname == b'player_presence':
@@ -398,10 +470,12 @@ def build_tag6(req_id, tables=None):
         else:
             qs_groups[1].append((tname, row_len, insert_data, delete_data))
 
-    pkt.extend(struct.pack('<I', len(qs_groups))) # querySets.length
-    for qs_id, tbl_list in qs_groups.items():
-        pkt.extend(struct.pack('<I', qs_id)) # querySetId.id: u32
-        pkt.extend(struct.pack('<I', len(tbl_list))) # tables.length
+    pkt.extend(struct.pack('<I', len(qs_groups)))
+    for qs_id in sorted(qs_groups.keys()):
+        tbl_list = qs_groups[qs_id]
+        tbl_list.sort(key=lambda x: x[0])
+        pkt.extend(struct.pack('<I', qs_id))
+        pkt.extend(struct.pack('<I', len(tbl_list)))
         for tname, row_len, insert_data, delete_data in tbl_list:
             pkt.extend(struct.pack('<I', len(tname)) + tname)
             pkt.extend(struct.pack('<I', 1)) # rows.length = 1
@@ -413,7 +487,7 @@ def build_tag6(req_id, tables=None):
             pkt.extend(insert_data)
             # deletes:
             pkt.append(0x00) # RowSizeHint::FixedSize
-            pkt.extend(struct.pack('<H', row_len)) # MUST BE row_len (NEVER 0!)
+            pkt.extend(struct.pack('<H', row_len))
             pkt.extend(struct.pack('<I', len(delete_data)))
             if delete_data:
                 pkt.extend(delete_data)
@@ -631,7 +705,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
-        global IS_OFFLINE_MODE
+        global IS_OFFLINE_MODE, LAST_LOGGED_IN_USER
         norm_path = self.path[5:] if self.path.startswith('/game/') else self.path
 
         # 🔑 SPACETIMEDB WEBSOCKET TOKEN EXCHANGE
@@ -702,6 +776,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             save_user_save(save_data, username)
 
             # Store in accounts
+            LAST_LOGGED_IN_USER = username
             accs = load_accounts()
             for a in accs:
                 a['isDefault'] = False
@@ -785,6 +860,11 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                     load_user_save(username)
 
             if u_entry and (not u_entry.get('password') or u_entry.get('password') == password):
+                LAST_LOGGED_IN_USER = u_entry['username']
+                accs = load_accounts()
+                for a in accs:
+                    a['isDefault'] = (a.get('username', '').lower() == u_entry['username'].lower())
+                save_accounts(accs)
                 now = int(time.time())
                 ident = u_entry.get('identity', "0xc200" + secrets.token_hex(30))
                 header_b64 = base64.urlsafe_b64encode(b'{"typ":"JWT","alg":"HS256"}').decode('utf-8').rstrip('=')
@@ -1048,12 +1128,15 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                 pass
 
         if not username:
-            accs = load_accounts()
-            if accs:
-                def_acc = next((a for a in accs if a.get('isDefault')), accs[0])
-                username = def_acc.get('username')
+            if LAST_LOGGED_IN_USER:
+                username = LAST_LOGGED_IN_USER
             else:
-                username = "Farmer"
+                accs = load_accounts()
+                if accs:
+                    def_acc = next((a for a in accs if a.get('isDefault')), accs[0])
+                    username = def_acc.get('username')
+                else:
+                    username = "Farmer"
 
         user_save = load_user_save(username)
         user_ident = DEFAULT_PLAYER_IDENTITY
@@ -1081,6 +1164,12 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             self.log_message("🌾 [PRIVATE SERVER] S2C #1 InitialConnection gönderildi (440 bayt)")
 
         user_presence = make_player_presence(ident_bytes, username, 16, 16, 16, 16, 0)
+        player_r = 16
+        player_c = 16
+        target_r = 16
+        target_c = 16
+        last_move_at = int(time.time() * 1000)
+        estimated_arrival_at = last_move_at
         spin_counter = 0
 
         stop_heartbeat = False
@@ -1126,20 +1215,28 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         farm_size=user_save.get('farm_size', 32)
                     )
                     send_fragmented_ws(sock, template, chunk_size=4096, lock=ws_lock)
-                    tag4_path = os.path.join(OFFLINE_DIR, "player_tag4_template.bin")
-                    if os.path.exists(tag4_path):
-                        with open(tag4_path, 'rb') as f:
-                            safe_send(pack_ws_frame(f.read()))
-
-                    # Initialize player wallet and spin ticket resources immediately
+                    # Initialize player wallet, spin ticket resources and active quests
                     init_wallet = make_wallet_row(ident_bytes, user_save.get('money', 2500), user_save.get('gold', 20), user_save.get('xp', 0))
-                    init_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 1), user_save.get('money_spin_tickets', 1))
-                    tag4_wallet_res = build_tag4([
-                        (b'player_wallet', 56, init_wallet, init_wallet),
-                        (b'my_resources', 147, init_res, init_res)
-                    ])
+                    init_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 1), user_save.get('money_spin_tickets', 1), user_save.get('pass_xp', 0))
+                    tag4_tables = [
+                        (b'my_resources', 147, init_res, b''),
+                        (b'player_wallet', 56, init_wallet, b'')
+                    ]
+                    if user_save.get('quests'):
+                        q_bytes = b''.join([
+                            make_quest_slot_row(
+                                q['id'], ident_bytes, q['slot'], q['quest_template_id'],
+                                q['progress'], q['goal'], q['rarity'], q['reward_type'],
+                                q['reward_amount'], q.get('cooldown_until', 0), q.get('expires_at', 0)
+                            )
+                            for q in user_save['quests']
+                        ])
+                        if q_bytes:
+                            tag4_tables.append((b'my_quests', 79, q_bytes, b''))
+
+                    tag4_wallet_res = build_tag4(tag4_tables)
                     safe_send(pack_ws_frame(tag4_wallet_res))
-                    self.log_message("✓ Query 1 tamamlandı (Dünya Şablonu + Cüzdan & Kaynaklar Tag4 yüklendi)")
+                    self.log_message("✓ Query 1 tamamlandı (Dünya Şablonu + Cüzdan & Kaynaklar & Görevler Tag4 yüklendi)")
                     continue
 
                 # Query 2: friend_link
@@ -1158,7 +1255,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                     now_ms = int(time.time() * 1000)
                     tiles_data = [
                         make_starter_tile(
-                            t['id'], user_ident, t['r'], t['c'],
+                            t['id'], ident_bytes, t['r'], t['c'],
                             crop_id=t.get('crop_id', 0),
                             field_state=t.get('field_state', 1),
                             object_id=t.get('object_id', 1),
@@ -1169,7 +1266,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         )
                         for t in user_save.get('farm_tiles', [])
                     ]
-                    farm_pkt = build_starter_farm_tile_packet(req_id, qid, user_ident, tiles_data, presence_bytes=user_presence)
+                    farm_pkt = build_starter_farm_tile_packet(req_id, qid, ident_bytes, tiles_data, presence_bytes=user_presence)
                     safe_send(pack_ws_frame(farm_pkt))
                     self.log_message(f"✓ Query 3 tamamlandı ({len(tiles_data)} tarla ve obje gönderildi)")
                     continue
@@ -1189,18 +1286,36 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             step_count = int.from_bytes(args[:4], 'little')
                             last_off = 4 + (step_count - 1) * 4
                             if len(args) >= last_off + 4:
-                                target_r = int.from_bytes(args[last_off:last_off+2], 'little')
-                                target_c = int.from_bytes(args[last_off+2:last_off+4], 'little')
+                                new_target_r = int.from_bytes(args[last_off:last_off+2], 'little')
+                                new_target_c = int.from_bytes(args[last_off+2:last_off+4], 'little')
                                 now_ms = int(time.time() * 1000)
 
+                                total_dist = abs(player_r - target_r) + abs(player_c - target_c)
+                                if total_dist == 0 or now_ms >= estimated_arrival_at:
+                                    cur_r, cur_c = target_r, target_c
+                                else:
+                                    elapsed_sec = max(0.0, (now_ms - last_move_at) / 1000.0)
+                                    max_traveled = elapsed_sec * 3.0
+                                    if max_traveled >= total_dist:
+                                        cur_r, cur_c = target_r, target_c
+                                    else:
+                                        ratio = max_traveled / total_dist
+                                        cur_r = int(round(player_r + (target_r - player_r) * ratio))
+                                        cur_c = int(round(player_c + (target_c - player_c) * ratio))
+
+                                dist = max(abs(new_target_r - cur_r), abs(new_target_c - cur_c), step_count)
+                                travel_ms = max(400, int((dist / 3.0) * 1000))
+
                                 old_presence = bytes(user_presence)
-                                cur_r, cur_c = struct.unpack('<HH', old_presence[76:80])
-                                dist = max(abs(target_r - cur_r), abs(target_c - cur_c), step_count)
-                                travel_ms = max(500, int((dist / 3.0) * 1000))
+                                user_presence = make_player_presence(ident_bytes, username, cur_r, cur_c, new_target_r, new_target_c, move_time=now_ms)
+                                player_r = cur_r
+                                player_c = cur_c
+                                target_r = new_target_r
+                                target_c = new_target_c
+                                last_move_at = now_ms
+                                estimated_arrival_at = now_ms + travel_ms
 
-                                user_presence = make_player_presence(ident_bytes, username, cur_r, cur_c, target_r, target_c, move_time=now_ms)
-                                self.log_message(f"🚶 Karakter Yürüyor: ({cur_r}, {cur_c}) -> ({target_r}, {target_c}), süre: {travel_ms}ms")
-
+                                self.log_message(f"🚶 Karakter Yürüyor: ({cur_r}, {cur_c}) -> ({new_target_r}, {new_target_c}), süre: {travel_ms}ms")
                                 tag6_pkt = build_tag6(req_id, [
                                     (b'player_presence', 126, user_presence, old_presence)
                                 ])
@@ -1210,18 +1325,18 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                     # 🎁 CLAIM LOGIN REWARD REDUCER
                     if rname == 'claim_login_reward':
                         old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
-                        old_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 1), user_save.get('money_spin_tickets', 1))
+                        old_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 1), user_save.get('money_spin_tickets', 1), user_save.get('pass_xp', 0))
 
                         user_save['spin_tickets'] = user_save.get('spin_tickets', 1) + 1
                         user_save['money'] = user_save.get('money', 2500) + 100
                         save_user_save(user_save, username)
 
                         new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
-                        new_res = make_resources_row(ident_bytes, user_save['spin_tickets'], user_save['money_spin_tickets'])
+                        new_res = make_resources_row(ident_bytes, user_save['spin_tickets'], user_save['money_spin_tickets'], user_save.get('pass_xp', 0))
                         self.log_message("🎁 [GÜNLÜK ÖDÜL] 1 Altın Çark Bileti ve 100 Para verildi!")
                         tag6_pkt = build_tag6(req_id, [
-                            (b'player_wallet', 56, new_wallet, old_wallet),
-                            (b'my_resources', 147, new_res, old_res)
+                            (b'my_resources', 147, new_res, old_res),
+                            (b'player_wallet', 56, new_wallet, old_wallet)
                         ])
                         safe_send(pack_ws_frame(tag6_pkt))
                         continue
@@ -1234,7 +1349,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         roll = random.random()
 
                         old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
-                        old_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 0), user_save.get('money_spin_tickets', 0))
+                        old_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 0), user_save.get('money_spin_tickets', 0), user_save.get('pass_xp', 0))
 
                         if is_gold_wheel:
                             if user_save.get('spin_tickets', 0) > 0:
@@ -1264,11 +1379,11 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         save_user_save(user_save, username)
 
                         new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
-                        new_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 0), user_save.get('money_spin_tickets', 0))
+                        new_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 0), user_save.get('money_spin_tickets', 0), user_save.get('pass_xp', 0))
 
                         tag6_pkt = build_tag6(req_id, [
-                            (b'player_wallet', 56, new_wallet, old_wallet),
-                            (b'my_resources', 147, new_res, old_res)
+                            (b'my_resources', 147, new_res, old_res),
+                            (b'player_wallet', 56, new_wallet, old_wallet)
                         ])
                         safe_send(pack_ws_frame(tag6_pkt))
                         continue
@@ -1286,7 +1401,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             (0, 30000, 0, 15), # Tier 6: 30000 Money -> 15 Money Tickets
                         ]
                         old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
-                        old_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 0), user_save.get('money_spin_tickets', 0))
+                        old_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 0), user_save.get('money_spin_tickets', 0), user_save.get('pass_xp', 0))
 
                         if 0 <= tier < len(TIERS):
                             g_cost, m_cost, g_tix, m_tix = TIERS[tier]
@@ -1300,11 +1415,11 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         save_user_save(user_save, username)
 
                         new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
-                        new_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 0), user_save.get('money_spin_tickets', 0))
+                        new_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 0), user_save.get('money_spin_tickets', 0), user_save.get('pass_xp', 0))
 
                         tag6_pkt = build_tag6(req_id, [
-                            (b'player_wallet', 56, new_wallet, old_wallet),
-                            (b'my_resources', 147, new_res, old_res)
+                            (b'my_resources', 147, new_res, old_res),
+                            (b'player_wallet', 56, new_wallet, old_wallet)
                         ])
                         safe_send(pack_ws_frame(tag6_pkt))
                         continue
@@ -1317,8 +1432,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             obj_id = int.from_bytes(args[4:6], 'little')
                             rot = args[6]
 
-                            old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
                             cost_money = 20
+                            cost_gold = 0
                             obj_type = 0
                             size_row = 1
                             size_col = 1
@@ -1329,44 +1444,318 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 field_st = 1
                             elif 1000 <= obj_id < 2000:
                                 obj_type = 1 # tree
-                                cost_money = 200
-                                size_row = 10
-                                size_col = 8
+                                cfg = TREES_BY_ID.get(obj_id, {})
+                                cost_money = cfg.get('cost_money', 200)
+                                cost_gold = cfg.get('cost_gold', 0)
+                                size_row = cfg.get('size_row', 5)
+                                size_col = cfg.get('size_col', 6)
                                 field_st = 0
                             elif 2000 <= obj_id < 3000:
                                 obj_type = 2 # animal
-                                cost_money = 250
-                                size_row = 1
-                                size_col = 1
+                                cfg = ANIMALS_BY_ID.get(obj_id, {})
+                                cost_money = cfg.get('cost_money', 250)
+                                cost_gold = cfg.get('cost_gold', 0)
+                                size_row = cfg.get('size_row', 1)
+                                size_col = cfg.get('size_col', 1)
+                                field_st = 0
+                            elif obj_id >= 3000:
+                                obj_type = 3 # decoration
+                                cfg = DECORATIONS_BY_ID.get(obj_id, {})
+                                cost_money = cfg.get('cost_money', 100)
+                                cost_gold = cfg.get('cost_gold', 0)
+                                size_row = cfg.get('size_row', 1)
+                                size_col = cfg.get('size_col', 1)
                                 field_st = 0
 
+                            old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
                             user_save['money'] = max(0, user_save.get('money', 2500) - cost_money)
-                            new_id = 1000000 + len(user_save.get('farm_tiles', [])) + 1
-                            new_tile = {
-                                "id": new_id, "r": row, "c": col,
-                                "crop_id": 0, "field_state": field_st,
-                                "object_id": obj_id, "object_type": obj_type,
-                                "size_row": size_row, "size_col": size_col,
-                                "finish_time": 0
-                            }
-                            user_save['farm_tiles'].append(new_tile)
-                            save_user_save(user_save, username)
+                            user_save['gold'] = max(0, user_save.get('gold', 20) - cost_gold)
 
+                            existing_tile = next((t for t in user_save.get('farm_tiles', []) if t['r'] == row and t['c'] == col), None)
+                            old_tile_bytes = b''
+                            if existing_tile:
+                                old_tile_bytes = make_starter_tile(
+                                    existing_tile['id'], ident_bytes, row, col,
+                                    crop_id=existing_tile.get('crop_id', 0), field_state=existing_tile.get('field_state', 1),
+                                    object_id=existing_tile.get('object_id', 1), object_type=existing_tile.get('object_type', 0),
+                                    finish_time=existing_tile.get('finish_time', 0), size_row=existing_tile.get('size_row', 1), size_col=existing_tile.get('size_col', 1)
+                                )
+                                existing_tile['object_id'] = obj_id
+                                existing_tile['object_type'] = obj_type
+                                existing_tile['size_row'] = size_row
+                                existing_tile['size_col'] = size_col
+                                existing_tile['field_state'] = field_st
+                                existing_tile['finish_time'] = 0
+                                tile_id = existing_tile['id']
+                            else:
+                                tile_id = 1000000 + len(user_save.get('farm_tiles', [])) + 1
+                                new_tile = {
+                                    "id": tile_id, "r": row, "c": col,
+                                    "crop_id": 0, "field_state": field_st,
+                                    "object_id": obj_id, "object_type": obj_type,
+                                    "size_row": size_row, "size_col": size_col,
+                                    "finish_time": 0
+                                }
+                                user_save['farm_tiles'].append(new_tile)
+
+                            save_user_save(user_save, username)
                             tile_bytes = make_starter_tile(
-                                new_id, user_ident, row, col,
+                                tile_id, ident_bytes, row, col,
                                 crop_id=0, field_state=field_st,
                                 object_id=obj_id, object_type=obj_type,
                                 finish_time=0, size_row=size_row, size_col=size_col
                             )
                             new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
-                            self.log_message(f"🏗️ Obje Satın Alındı: ({row}, {col}), Obje {obj_id} (-{cost_money} Para)")
+                            self.log_message(f"🏗️ Obje Satın Alındı: ({row}, {col}), Obje {obj_id} (-{cost_money} Para, -{cost_gold} Altın)")
 
                             tag6_pkt = build_tag6(req_id, [
-                                (b'farm_tile', 68, tile_bytes, b''),
+                                (b'farm_tile', 68, tile_bytes, old_tile_bytes),
                                 (b'player_wallet', 56, new_wallet, old_wallet)
                             ])
                             safe_send(pack_ws_frame(tag6_pkt))
                             continue
+
+                    # 🏪 SELL OBJECT REDUCER
+                    if rname == 'sell_object':
+                        if len(args) >= 4:
+                            row = int.from_bytes(args[0:2], 'little')
+                            col = int.from_bytes(args[2:4], 'little')
+                            tile = next((t for t in user_save.get('farm_tiles', []) if t['r'] == row and t['c'] == col), None)
+                            if tile:
+                                old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                                old_tile_bytes = make_starter_tile(
+                                    tile['id'], ident_bytes, row, col,
+                                    crop_id=tile.get('crop_id', 0), field_state=tile.get('field_state', 1),
+                                    object_id=tile.get('object_id', 1), object_type=tile.get('object_type', 0),
+                                    finish_time=tile.get('finish_time', 0), size_row=tile.get('size_row', 1), size_col=tile.get('size_col', 1)
+                                )
+                                sell_money = 10
+                                if tile.get('object_id') in TREES_BY_ID:
+                                    sell_money = TREES_BY_ID[tile['object_id']].get('sell_price', 50)
+                                elif tile.get('object_id') in ANIMALS_BY_ID:
+                                    sell_money = ANIMALS_BY_ID[tile['object_id']].get('sell_price', 60)
+                                elif tile.get('object_id') in DECORATIONS_BY_ID:
+                                    sell_money = DECORATIONS_BY_ID[tile['object_id']].get('sell_price', 25)
+                                user_save['money'] = user_save.get('money', 2500) + sell_money
+                                user_save['farm_tiles'].remove(tile)
+                                save_user_save(user_save, username)
+                                new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                                self.log_message(f"🏪 Obje Satıldı: ({row}, {col}) (+{sell_money} Para)")
+                                tag6_pkt = build_tag6(req_id, [
+                                    (b'farm_tile', 68, b'', old_tile_bytes),
+                                    (b'player_wallet', 56, new_wallet, old_wallet)
+                                ])
+                                safe_send(pack_ws_frame(tag6_pkt))
+                                continue
+
+                    # 🚚 MOVE OBJECT REDUCER
+                    if rname in ('move_object', 'move_and_rotate_object'):
+                        if len(args) >= 8:
+                            from_r = int.from_bytes(args[0:2], 'little')
+                            from_c = int.from_bytes(args[2:4], 'little')
+                            to_r = int.from_bytes(args[4:6], 'little')
+                            to_c = int.from_bytes(args[6:8], 'little')
+                            tile = next((t for t in user_save.get('farm_tiles', []) if t['r'] == from_r and t['c'] == from_c), None)
+                            if tile:
+                                old_tile_bytes = make_starter_tile(
+                                    tile['id'], ident_bytes, from_r, from_c,
+                                    crop_id=tile.get('crop_id', 0), field_state=tile.get('field_state', 1),
+                                    object_id=tile.get('object_id', 1), object_type=tile.get('object_type', 0),
+                                    finish_time=tile.get('finish_time', 0), size_row=tile.get('size_row', 1), size_col=tile.get('size_col', 1)
+                                )
+                                tile['r'] = to_r
+                                tile['c'] = to_c
+                                save_user_save(user_save, username)
+                                new_tile_bytes = make_starter_tile(
+                                    tile['id'], ident_bytes, to_r, to_c,
+                                    crop_id=tile.get('crop_id', 0), field_state=tile.get('field_state', 1),
+                                    object_id=tile.get('object_id', 1), object_type=tile.get('object_type', 0),
+                                    finish_time=tile.get('finish_time', 0), size_row=tile.get('size_row', 1), size_col=tile.get('size_col', 1)
+                                )
+                                self.log_message(f"🚚 Obje Taşındı: ({from_r}, {from_c}) -> ({to_r}, {to_c})")
+                                tag6_pkt = build_tag6(req_id, [
+                                    (b'farm_tile', 68, new_tile_bytes, old_tile_bytes)
+                                ])
+                                safe_send(pack_ws_frame(tag6_pkt))
+                                continue
+
+                    # 📜 REFRESH QUEST BOARD REDUCER
+                    if rname == 'refresh_quest_board':
+                        if 'quests' not in user_save:
+                            user_save['quests'] = []
+                        existing_slots = {q['slot'] for q in user_save['quests']}
+                        new_quests = []
+                        now_id_base = int(time.time() * 1000) % 10000000
+                        for s in range(4): # Board slots: 0, 1, 2, 3
+                            if s not in existing_slots:
+                                q_id = now_id_base + s + 1
+                                q = generate_random_quest(q_id, s, level=user_save.get('level', 1))
+                                user_save['quests'].append(q)
+                                new_quests.append(q)
+
+                        save_user_save(user_save, username)
+                        if new_quests:
+                            new_quest_bytes = b''.join([
+                                make_quest_slot_row(
+                                    q['id'], ident_bytes, q['slot'], q['quest_template_id'],
+                                    q['progress'], q['goal'], q['rarity'], q['reward_type'],
+                                    q['reward_amount'], q.get('cooldown_until', 0), q.get('expires_at', 0)
+                                )
+                                for q in new_quests
+                            ])
+                            tag6_pkt = build_tag6(req_id, [
+                                (b'my_quests', 79, new_quest_bytes, b'')
+                            ])
+                        else:
+                            tag6_pkt = build_tag6(req_id, [])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        self.log_message(f"📜 [GÖREV PANOSU YENİLENDİ] {len(new_quests)} yeni görev yüklendi (Toplam: {len(user_save['quests'])})")
+                        continue
+
+                    # 📜 ACCEPT QUEST REDUCER
+                    if rname == 'accept_quest':
+                        q_id = int.from_bytes(args[:8], 'little') if len(args) >= 8 else 0
+                        quest = next((q for q in user_save.get('quests', []) if q['id'] == q_id), None)
+                        if quest and quest['slot'] < 4:
+                            taken_accepted = {q['slot'] for q in user_save.get('quests', []) if 4 <= q['slot'] <= 6}
+                            if len(taken_accepted) < 3:
+                                next_slot = next((s for s in (4, 5, 6) if s not in taken_accepted), None)
+                                if next_slot is not None:
+                                    old_board_slot = quest['slot']
+                                    old_quest_bytes = make_quest_slot_row(
+                                        quest['id'], ident_bytes, quest['slot'], quest['quest_template_id'],
+                                        quest['progress'], quest['goal'], quest['rarity'], quest['reward_type'],
+                                        quest['reward_amount'], quest.get('cooldown_until', 0), quest.get('expires_at', 0)
+                                    )
+                                    quest['slot'] = next_slot
+                                    new_quest_bytes = make_quest_slot_row(
+                                        quest['id'], ident_bytes, quest['slot'], quest['quest_template_id'],
+                                        quest['progress'], quest['goal'], quest['rarity'], quest['reward_type'],
+                                        quest['reward_amount'], quest.get('cooldown_until', 0), quest.get('expires_at', 0)
+                                    )
+
+                                    replacement_id = int(time.time() * 1000) % 10000000 + random.randint(10, 9999)
+                                    replacement = generate_random_quest(replacement_id, old_board_slot, level=user_save.get('level', 1))
+                                    user_save['quests'].append(replacement)
+                                    repl_bytes = make_quest_slot_row(
+                                        replacement['id'], ident_bytes, replacement['slot'], replacement['quest_template_id'],
+                                        replacement['progress'], replacement['goal'], replacement['rarity'], replacement['reward_type'],
+                                        replacement['reward_amount'], replacement.get('cooldown_until', 0), replacement.get('expires_at', 0)
+                                    )
+
+                                    save_user_save(user_save, username)
+                                    self.log_message(f"📜 [GÖREV KABUL EDİLDİ] Görev #{quest['id']} slot {next_slot}'e alındı, pano slot {old_board_slot} yenilendi!")
+                                    tag6_pkt = build_tag6(req_id, [
+                                        (b'my_quests', 79, new_quest_bytes + repl_bytes, old_quest_bytes)
+                                    ])
+                                    safe_send(pack_ws_frame(tag6_pkt))
+                                    continue
+                        tag6_pkt = build_tag6(req_id, [])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
+
+                    # 📜 REJECT QUEST REDUCER (Delete board quest & refresh slot)
+                    if rname == 'reject_quest':
+                        q_id = int.from_bytes(args[:8], 'little') if len(args) >= 8 else 0
+                        quest = next((q for q in user_save.get('quests', []) if q['id'] == q_id), None)
+                        if quest and quest['slot'] < 4:
+                            board_slot = quest['slot']
+                            old_quest_bytes = make_quest_slot_row(
+                                quest['id'], ident_bytes, quest['slot'], quest['quest_template_id'],
+                                quest['progress'], quest['goal'], quest['rarity'], quest['reward_type'],
+                                quest['reward_amount'], quest.get('cooldown_until', 0), quest.get('expires_at', 0)
+                            )
+                            user_save['quests'].remove(quest)
+
+                            replacement_id = int(time.time() * 1000) % 10000000 + random.randint(10, 9999)
+                            replacement = generate_random_quest(replacement_id, board_slot, level=user_save.get('level', 1))
+                            user_save['quests'].append(replacement)
+                            new_quest_bytes = make_quest_slot_row(
+                                replacement['id'], ident_bytes, replacement['slot'], replacement['quest_template_id'],
+                                replacement['progress'], replacement['goal'], replacement['rarity'], replacement['reward_type'],
+                                replacement['reward_amount'], replacement.get('cooldown_until', 0), replacement.get('expires_at', 0)
+                            )
+
+                            save_user_save(user_save, username)
+                            self.log_message(f"📜 [GÖREV SİLİNDİ/YENİLENDİ] Pano slot {board_slot} yenilendi!")
+                            tag6_pkt = build_tag6(req_id, [
+                                (b'my_quests', 79, new_quest_bytes, old_quest_bytes)
+                            ])
+                            safe_send(pack_ws_frame(tag6_pkt))
+                            continue
+                        tag6_pkt = build_tag6(req_id, [])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
+
+                    # 📜 ABANDON QUEST REDUCER
+                    if rname == 'abandon_quest':
+                        q_id = int.from_bytes(args[:8], 'little') if len(args) >= 8 else 0
+                        quest = next((q for q in user_save.get('quests', []) if q['id'] == q_id), None)
+                        if quest:
+                            old_quest_bytes = make_quest_slot_row(
+                                quest['id'], ident_bytes, quest['slot'], quest['quest_template_id'],
+                                quest['progress'], quest['goal'], quest['rarity'], quest['reward_type'],
+                                quest['reward_amount'], quest.get('cooldown_until', 0), quest.get('expires_at', 0)
+                            )
+                            user_save['quests'].remove(quest)
+                            save_user_save(user_save, username)
+                            self.log_message(f"📜 [GÖREV TERK EDİLDİ] Görev #{quest['id']} iptal edildi.")
+                            tag6_pkt = build_tag6(req_id, [
+                                (b'my_quests', 79, b'', old_quest_bytes)
+                            ])
+                            safe_send(pack_ws_frame(tag6_pkt))
+                            continue
+                        tag6_pkt = build_tag6(req_id, [])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
+
+                    # 📜 COMPLETE QUEST REDUCER
+                    if rname == 'complete_quest':
+                        q_id = int.from_bytes(args[:8], 'little') if len(args) >= 8 else 0
+                        quest = next((q for q in user_save.get('quests', []) if q['id'] == q_id), None)
+                        if quest:
+                            old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                            old_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 1), user_save.get('money_spin_tickets', 1), user_save.get('pass_xp', 0))
+                            old_quest_bytes = make_quest_slot_row(
+                                quest['id'], ident_bytes, quest['slot'], quest['quest_template_id'],
+                                quest['progress'], quest['goal'], quest['rarity'], quest['reward_type'],
+                                quest['reward_amount'], quest.get('cooldown_until', 0), quest.get('expires_at', 0)
+                            )
+
+                            rw_tag = quest.get('reward_type', 0)
+                            amt = quest.get('reward_amount', 100)
+                            pass_gain = quest.get('rarity', 1) * 25
+                            user_save['pass_xp'] = user_save.get('pass_xp', 0) + pass_gain
+
+                            if rw_tag == 0: # money
+                                user_save['money'] = user_save.get('money', 2500) + amt
+                                self.log_message(f"🎉 [GÖREV TAMAMLANDI] +{amt} Para ve +{pass_gain} Sezon Bileti XP!")
+                            elif rw_tag == 1: # gold
+                                user_save['gold'] = user_save.get('gold', 20) + amt
+                                self.log_message(f"🎉 [GÖREV TAMAMLANDI] +{amt} Altın ve +{pass_gain} Sezon Bileti XP!")
+                            elif rw_tag == 2: # xp
+                                user_save['xp'] = user_save.get('xp', 0) + amt
+                                self.log_message(f"🎉 [GÖREV TAMAMLANDI] +{amt} XP ve +{pass_gain} Sezon Bileti XP!")
+                            elif rw_tag == 12: # spinTickets
+                                user_save['spin_tickets'] = user_save.get('spin_tickets', 1) + amt
+                                self.log_message(f"🎉 [GÖREV TAMAMLANDI] +{amt} Çark Bileti ve +{pass_gain} Sezon Bileti XP!")
+
+                            user_save['quests'].remove(quest)
+                            save_user_save(user_save, username)
+
+                            new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                            new_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 1), user_save.get('money_spin_tickets', 1), user_save.get('pass_xp', 0))
+
+                            tag6_pkt = build_tag6(req_id, [
+                                (b'my_quests', 79, b'', old_quest_bytes),
+                                (b'my_resources', 147, new_res, old_res),
+                                (b'player_wallet', 56, new_wallet, old_wallet)
+                            ])
+                            safe_send(pack_ws_frame(tag6_pkt))
+                            continue
+                        tag6_pkt = build_tag6(req_id, [])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
 
                     # 🏞️ EXPAND FARM REDUCER
                     if rname == 'expand_farm':
@@ -1430,7 +1819,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             user_save['farm_tiles'].append(target_tile)
 
                         old_tile_bytes = make_starter_tile(
-                            target_tile['id'], user_ident, r, c,
+                            target_tile['id'], ident_bytes, r, c,
                             crop_id=target_tile.get('crop_id', 0),
                             field_state=target_tile.get('field_state', 1),
                             object_id=target_tile.get('object_id', 1),
@@ -1442,6 +1831,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
 
                         now_ms = int(time.time() * 1000)
+                        q_updates = []
                         if act_type == 1: # sow
                             target_tile['field_state'] = 2
                             target_tile['crop_id'] = crop
@@ -1454,7 +1844,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             self.log_message(f"🌱 Tohum ekildi: Tarla ({r},{c}), Ürün {crop} (Büyüme: {grow_min} dk, Bitiş: {time.strftime('%H:%M:%S', time.localtime(finish_time/1000))})")
                         elif act_type == 2: # harvest
                             crop_id = target_tile.get('crop_id', 0)
-                            crop_cfg = CROPS_BY_ID.get(crop_id, {})
+                            crop_cfg = CROPS_BY_ID.get(crop, {})
                             h_money = crop_cfg.get('harvest_money', 25)
                             h_xp = crop_cfg.get('harvest_xp', 5)
                             user_save['xp'] = user_save.get('xp', 0) + h_xp
@@ -1466,6 +1856,31 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 user_save['level'] += 1
                                 self.log_message(f"🎉 TEBRİKLER! Seviye Atlandı: Seviye {user_save['level']}!")
                             self.log_message(f"🌾 Hasat yapıldı: Tarla ({r},{c}) (+{h_xp} XP, +{h_money} Para)")
+
+                            # Advance accepted quests if matching
+                            for q in user_save.get('quests', []):
+                                if q['slot'] >= 4 and q['progress'] < q['goal']:
+                                    is_match = False
+                                    if target_tile.get('object_type') == 2 and 'animal' in q.get('type_to_collect', ''):
+                                        is_match = True
+                                    elif target_tile.get('object_type') == 1 and 'tree' in q.get('type_to_collect', ''):
+                                        is_match = True
+                                    elif target_tile.get('object_type', 0) == 0:
+                                        is_match = True
+                                    if is_match:
+                                        old_q_bytes = make_quest_slot_row(
+                                            q['id'], ident_bytes, q['slot'], q['quest_template_id'],
+                                            q['progress'], q['goal'], q['rarity'], q['reward_type'],
+                                            q['reward_amount'], q.get('cooldown_until', 0), q.get('expires_at', 0)
+                                        )
+                                        q['progress'] += 1
+                                        new_q_bytes = make_quest_slot_row(
+                                            q['id'], ident_bytes, q['slot'], q['quest_template_id'],
+                                            q['progress'], q['goal'], q['rarity'], q['reward_type'],
+                                            q['reward_amount'], q.get('cooldown_until', 0), q.get('expires_at', 0)
+                                        )
+                                        q_updates.append((b'my_quests', 79, new_q_bytes, old_q_bytes))
+                                        self.log_message(f"📜 [GÖREV İLERLEMESİ] Görev #{q['id']}: {q['progress']}/{q['goal']}")
                         elif act_type == 0: # plow
                             target_tile['field_state'] = 1
                             target_tile['crop_id'] = 0
@@ -1474,7 +1889,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
 
                         save_user_save(user_save, username)
                         new_tile_bytes = make_starter_tile(
-                            target_tile['id'], user_ident, r, c,
+                            target_tile['id'], ident_bytes, r, c,
                             crop_id=target_tile.get('crop_id', 0),
                             field_state=target_tile.get('field_state', 1),
                             object_id=target_tile.get('object_id', 1),
@@ -1484,10 +1899,13 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             size_col=target_tile.get('size_col', 1)
                         )
                         new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
-                        tag6_pkt = build_tag6(req_id, [
+                        tbl_updates = [
                             (b'farm_tile', 68, new_tile_bytes, old_tile_bytes),
                             (b'player_wallet', 56, new_wallet, old_wallet)
-                        ])
+                        ]
+                        if q_updates:
+                            tbl_updates.extend(q_updates)
+                        tag6_pkt = build_tag6(req_id, tbl_updates)
                         safe_send(pack_ws_frame(tag6_pkt))
                         continue
 

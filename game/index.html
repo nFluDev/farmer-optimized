@@ -1382,10 +1382,10 @@
     // ========================================================
     let currentZoomFactor = 1.0;
 
-    function sendZoomScroll(deltaY) {
+    function sendZoomScroll(deltaY, clientX, clientY) {
       const rect = canvas.getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
+      const cx = (clientX !== undefined) ? clientX : (rect.left + rect.width / 2);
+      const cy = (clientY !== undefined) ? clientY : (rect.top + rect.height / 2);
       const ev = new WheelEvent('wheel', {
         bubbles: true,
         cancelable: true,
@@ -1408,25 +1408,30 @@
 
       const dir = Math.sign(e.deltaY);
       if (dir === 0) return;
-      if (dir < 0) currentZoomFactor = Math.min(2.0, currentZoomFactor * 1.12);
-      else currentZoomFactor = Math.max(0.5, currentZoomFactor / 1.12);
-      sendZoomScroll(dir * 120);
+      // Invert direction: scroll-up (dir < 0) zooms IN (+140), scroll-down (dir > 0) zooms OUT (-140)
+      if (dir < 0) {
+        currentZoomFactor = Math.min(4.0, currentZoomFactor * 1.12);
+        sendZoomScroll(140, e.clientX, e.clientY);
+      } else {
+        currentZoomFactor = Math.max(0.2, currentZoomFactor / 1.12);
+        sendZoomScroll(-140, e.clientX, e.clientY);
+      }
     }, { passive: false, capture: true });
 
     document.getElementById('zoomInBtn').addEventListener('click', () => {
-      currentZoomFactor = Math.min(2.0, currentZoomFactor * 1.15);
-      sendZoomScroll(-140);
+      currentZoomFactor = Math.min(4.0, currentZoomFactor * 1.15);
+      sendZoomScroll(160);
       showToast('🔍 Yakınlaştırıldı');
     });
     document.getElementById('zoomOutBtn').addEventListener('click', () => {
-      currentZoomFactor = Math.max(0.5, currentZoomFactor / 1.15);
-      sendZoomScroll(140);
+      currentZoomFactor = Math.max(0.2, currentZoomFactor / 1.15);
+      sendZoomScroll(-160);
       showToast('🔍 Uzaklaştırıldı');
     });
     document.getElementById('resetZoomBtn').addEventListener('click', () => {
       currentZoomFactor = 1.0;
-      for (let i = 0; i < 4; i++) {
-        setTimeout(() => sendZoomScroll(-100), i * 30);
+      for (let i = 0; i < 6; i++) {
+        setTimeout(() => sendZoomScroll(-140), i * 30);
       }
       showToast('🎯 Kamera / Zum Sıfırlandı');
     });
