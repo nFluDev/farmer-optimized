@@ -512,6 +512,7 @@ def build_tag4(tables):
     if not tables:
         return b''
     pkt = bytearray()
+    pkt.append(0x00) # uncompressed
     pkt.append(0x04) # Tag 4 (TransactionUpdate)
 
     from collections import defaultdict
@@ -557,6 +558,7 @@ def build_tag6(req_id, tables=None):
     if tables is None:
         tables = []
     pkt = bytearray()
+    pkt.append(0x00) # uncompressed
     pkt.append(0x06) # Tag 6 (ReducerResult)
     pkt.extend(struct.pack('<I', req_id))
     pkt.extend(struct.pack('<Q', int(time.time() * 1000000))) # micros
@@ -1357,14 +1359,18 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         (b'my_resources', 147, init_res, b''),
                         (b'player_wallet', 56, init_wallet, b'')
                     ]
-                    # Send all achievements
+                    # Send progressed achievements if any
+                    user_achs = user_save.get('achievements') or {}
                     ach_updates = []
-                    for ach_id in sorted(ACHIEVEMENTS_BY_ID.keys()):
-                        ach_str = str(ach_id)
-                        entry = user_save.get('achievements', {}).get(ach_str, {"count": 0, "level": 0})
-                        ach_updates.append(make_achievement_row(
-                            ach_id + 1, ident_bytes, ach_id, entry.get('count', 0), entry.get('level', 0)
-                        ))
+                    for ach_str, entry in user_achs.items():
+                        if isinstance(entry, dict) and entry.get('count', 0) > 0:
+                            try:
+                                ach_id = int(ach_str)
+                                ach_updates.append(make_achievement_row(
+                                    ach_id + 1, ident_bytes, ach_id, entry.get('count', 0), entry.get('level', 0)
+                                ))
+                            except Exception:
+                                pass
                     if ach_updates:
                         tag4_tables.append((b'achievement', 53, b''.join(ach_updates), b''))
                     if user_save.get('quests'):
