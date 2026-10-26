@@ -1,1 +1,335 @@
-[{"schema": {"elements": [{"name": {"some": "slot"}, "algebraic_type": {"U8": []}}, {"name": {"some": "reward_type"}, "algebraic_type": {"Sum": {"variants": [{"name": {"some": "money"}, "algebraic_type": {"Product": {"elements": []}}}, {"name": {"some": "gold"}, "algebraic_type": {"Product": {"elements": []}}}, {"name": {"some": "xp"}, "algebraic_type": {"Product": {"elements": []}}}, {"name": {"some": "stardust"}, "algebraic_type": {"Product": {"elements": []}}}, {"name": {"some": "fertilizer"}, "algebraic_type": {"Product": {"elements": []}}}, {"name": {"some": "premiumFertilizer"}, "algebraic_type": {"Product": {"elements": []}}}, {"name": {"some": "feed"}, "algebraic_type": {"Product": {"elements": []}}}, {"name": {"some": "premiumFeed"}, "algebraic_type": {"Product": {"elements": []}}}, {"name": {"some": "magicDust"}, "algebraic_type": {"Product": {"elements": []}}}, {"name": {"some": "refresher"}, "algebraic_type": {"Product": {"elements": []}}}, {"name": {"some": "fuel"}, "algebraic_type": {"Product": {"elements": []}}}, {"name": {"some": "jobEnergy"}, "algebraic_type": {"Product": {"elements": []}}}, {"name": {"some": "spinTickets"}, "algebraic_type": {"Product": {"elements": []}}}, {"name": {"some": "background"}, "algebraic_type": {"Product": {"elements": []}}}, {"name": {"some": "badge"}, "algebraic_type": {"Product": {"elements": []}}}, {"name": {"some": "passDiscount"}, "algebraic_type": {"Product": {"elements": []}}}, {"name": {"some": "moneySpinTickets"}, "algebraic_type": {"Product": {"elements": []}}}, {"name": {"some": "specialSeed"}, "algebraic_type": {"Product": {"elements": []}}}]}}}, {"name": {"some": "reward_amount"}, "algebraic_type": {"I32": []}}, {"name": {"some": "weight"}, "algebraic_type": {"U16": []}}, {"name": {"some": "amount_per_level"}, "algebraic_type": {"I32": []}}, {"name": {"some": "max_amount"}, "algebraic_type": {"I32": []}}]}, "rows": [[0, [2, []], 0, 20, 1000, 15000], [1, [5, []], 500, 10, 0, 0], [2, [12, []], 1, 20, 0, 0], [3, [8, []], 250, 5, 0, 0], [4, [11, []], 1000, 15, 0, 0], [5, [7, []], 500, 10, 0, 0], [6, [0, []], 0, 20, 1000, 15000], [7, [1, []], 50, 150, 0, 0]], "total_duration_micros": 225, "stats": {"rows_inserted": 0, "rows_deleted": 0, "rows_updated": 0}}]
+[
+  {
+    "schema": {
+      "elements": [
+        {
+          "name": {
+            "some": "slot"
+          },
+          "algebraic_type": {
+            "U8": []
+          }
+        },
+        {
+          "name": {
+            "some": "reward_type"
+          },
+          "algebraic_type": {
+            "Sum": {
+              "variants": [
+                {
+                  "name": {
+                    "some": "money"
+                  },
+                  "algebraic_type": {
+                    "Product": {
+                      "elements": []
+                    }
+                  }
+                },
+                {
+                  "name": {
+                    "some": "gold"
+                  },
+                  "algebraic_type": {
+                    "Product": {
+                      "elements": []
+                    }
+                  }
+                },
+                {
+                  "name": {
+                    "some": "xp"
+                  },
+                  "algebraic_type": {
+                    "Product": {
+                      "elements": []
+                    }
+                  }
+                },
+                {
+                  "name": {
+                    "some": "stardust"
+                  },
+                  "algebraic_type": {
+                    "Product": {
+                      "elements": []
+                    }
+                  }
+                },
+                {
+                  "name": {
+                    "some": "fertilizer"
+                  },
+                  "algebraic_type": {
+                    "Product": {
+                      "elements": []
+                    }
+                  }
+                },
+                {
+                  "name": {
+                    "some": "premiumFertilizer"
+                  },
+                  "algebraic_type": {
+                    "Product": {
+                      "elements": []
+                    }
+                  }
+                },
+                {
+                  "name": {
+                    "some": "feed"
+                  },
+                  "algebraic_type": {
+                    "Product": {
+                      "elements": []
+                    }
+                  }
+                },
+                {
+                  "name": {
+                    "some": "premiumFeed"
+                  },
+                  "algebraic_type": {
+                    "Product": {
+                      "elements": []
+                    }
+                  }
+                },
+                {
+                  "name": {
+                    "some": "magicDust"
+                  },
+                  "algebraic_type": {
+                    "Product": {
+                      "elements": []
+                    }
+                  }
+                },
+                {
+                  "name": {
+                    "some": "refresher"
+                  },
+                  "algebraic_type": {
+                    "Product": {
+                      "elements": []
+                    }
+                  }
+                },
+                {
+                  "name": {
+                    "some": "fuel"
+                  },
+                  "algebraic_type": {
+                    "Product": {
+                      "elements": []
+                    }
+                  }
+                },
+                {
+                  "name": {
+                    "some": "jobEnergy"
+                  },
+                  "algebraic_type": {
+                    "Product": {
+                      "elements": []
+                    }
+                  }
+                },
+                {
+                  "name": {
+                    "some": "spinTickets"
+                  },
+                  "algebraic_type": {
+                    "Product": {
+                      "elements": []
+                    }
+                  }
+                },
+                {
+                  "name": {
+                    "some": "background"
+                  },
+                  "algebraic_type": {
+                    "Product": {
+                      "elements": []
+                    }
+                  }
+                },
+                {
+                  "name": {
+                    "some": "badge"
+                  },
+                  "algebraic_type": {
+                    "Product": {
+                      "elements": []
+                    }
+                  }
+                },
+                {
+                  "name": {
+                    "some": "passDiscount"
+                  },
+                  "algebraic_type": {
+                    "Product": {
+                      "elements": []
+                    }
+                  }
+                },
+                {
+                  "name": {
+                    "some": "moneySpinTickets"
+                  },
+                  "algebraic_type": {
+                    "Product": {
+                      "elements": []
+                    }
+                  }
+                },
+                {
+                  "name": {
+                    "some": "specialSeed"
+                  },
+                  "algebraic_type": {
+                    "Product": {
+                      "elements": []
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": {
+            "some": "reward_amount"
+          },
+          "algebraic_type": {
+            "I32": []
+          }
+        },
+        {
+          "name": {
+            "some": "weight"
+          },
+          "algebraic_type": {
+            "U16": []
+          }
+        },
+        {
+          "name": {
+            "some": "amount_per_level"
+          },
+          "algebraic_type": {
+            "I32": []
+          }
+        },
+        {
+          "name": {
+            "some": "max_amount"
+          },
+          "algebraic_type": {
+            "I32": []
+          }
+        }
+      ]
+    },
+    "rows": [
+      [
+        0,
+        [
+          2,
+          []
+        ],
+        0,
+        15,
+        1000,
+        15000
+      ],
+      [
+        1,
+        [
+          5,
+          []
+        ],
+        500,
+        5,
+        0,
+        0
+      ],
+      [
+        2,
+        [
+          12,
+          []
+        ],
+        1,
+        20,
+        0,
+        0
+      ],
+      [
+        3,
+        [
+          8,
+          []
+        ],
+        250,
+        2,
+        0,
+        0
+      ],
+      [
+        4,
+        [
+          11,
+          []
+        ],
+        1000,
+        3,
+        0,
+        0
+      ],
+      [
+        5,
+        [
+          7,
+          []
+        ],
+        500,
+        5,
+        0,
+        0
+      ],
+      [
+        6,
+        [
+          0,
+          []
+        ],
+        0,
+        15,
+        1000,
+        15000
+      ],
+      [
+        7,
+        [
+          1,
+          []
+        ],
+        50,
+        35,
+        0,
+        0
+      ]
+    ],
+    "total_duration_micros": 225,
+    "stats": {
+      "rows_inserted": 0,
+      "rows_deleted": 0,
+      "rows_updated": 0
+    }
+  }
+]

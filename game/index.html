@@ -95,9 +95,16 @@
         window.WebSocket = class extends OrigWebSocket {
           constructor(url, protocols) {
             let targetUrl = url;
-            if (typeof targetUrl === 'string' && targetUrl.includes('farmerreborn.de')) {
-              const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-              targetUrl = targetUrl.replace(/^wss?:\/\/farmerreborn\.de/, wsProto + '//' + location.host);
+            if (typeof targetUrl === 'string') {
+              if (targetUrl.includes('farmerreborn.de')) {
+                const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+                targetUrl = targetUrl.replace(/^wss?:\/\/farmerreborn\.de/, wsProto + '//' + location.host);
+              }
+              const lastUser = localStorage.getItem('farmer_last_user');
+              if (lastUser) {
+                const sep = targetUrl.includes('?') ? '&' : '?';
+                targetUrl = targetUrl + sep + 'user=' + encodeURIComponent(lastUser);
+              }
               console.log('🌾 Proxied WebSocket connection to same-origin:', targetUrl);
             }
             if (protocols && protocols !== '') {
@@ -143,15 +150,16 @@
         }
         this.__farmerUrl = url;
 
-        if (typeof url === 'string' && (url.includes('auth/login') || url.includes('api/auth'))) {
+        if (typeof url === 'string' && (url.includes('auth/login') || url.includes('api/auth') || url.includes('auth/register'))) {
           this.addEventListener('load', function() {
             try {
               if (this.status >= 200 && this.status < 300 && this.responseText) {
-                if (window.__showGameToast) window.__showGameToast('✅ Şifre doğrulandı, sunucuya bağlanılıyor...');
+                if (window.__showGameToast) window.__showGameToast('✅ Giriş başarılı, sunucuya bağlanılıyor...');
                 const data = JSON.parse(this.responseText);
                 if (data && data.idToken) {
                   window.__gameAuthToken = 'Bearer ' + data.idToken;
-                  const lastUser = localStorage.getItem('farmer_last_user');
+                  const lastUser = data.username || localStorage.getItem('farmer_last_user');
+                  if (lastUser) localStorage.setItem('farmer_last_user', lastUser);
                   const session = {
                     idToken: data.idToken,
                     refreshToken: data.refreshToken,
@@ -162,6 +170,9 @@
                 }
               } else if (this.status === 401) {
                 if (window.__showGameToast) window.__showGameToast('❌ Hatalı kullanıcı adı veya şifre');
+              } else if (this.status === 400) {
+                const data = JSON.parse(this.responseText);
+                if (window.__showGameToast) window.__showGameToast(`❌ ${data.message || 'Hatalı işlem'}`);
               }
             } catch(e) {}
           });
@@ -172,12 +183,17 @@
 
       const origSend = XMLHttpRequest.prototype.send;
       XMLHttpRequest.prototype.send = function(body) {
-        if (this.__farmerUrl && (this.__farmerUrl.includes('auth/login') || this.__farmerUrl.includes('api/auth')) && body) {
+        if (this.__farmerUrl && (this.__farmerUrl.includes('auth/login') || this.__farmerUrl.includes('api/auth') || this.__farmerUrl.includes('auth/register')) && body) {
           try {
             const payload = JSON.parse(body);
-            if (payload && (payload.username || payload.name)) {
-              if (window.__captureLoginAccount) {
-                window.__captureLoginAccount(payload.username || payload.name, payload.password || '');
+            if (payload) {
+              let uname = payload.username || payload.name || payload.email;
+              if (uname) {
+                if (uname.includes('@')) uname = uname.split('@')[0];
+                localStorage.setItem('farmer_last_user', uname);
+                if (window.__captureLoginAccount) {
+                  window.__captureLoginAccount(uname, payload.password || '');
+                }
               }
             }
           } catch(e) {}
@@ -213,13 +229,17 @@
           if (auth) window.__gameAuthToken = auth;
         }
         // Capture login credentials automatically
-        if (typeof resource === 'string' && (resource.includes('auth/login') || resource.includes('api/auth')) && init && init.body) {
+        if (typeof resource === 'string' && (resource.includes('auth/login') || resource.includes('api/auth') || resource.includes('auth/register')) && init && init.body) {
           try {
             const payload = JSON.parse(init.body);
-            if (payload && (payload.username || payload.name)) {
-              const uname = payload.username || payload.name;
-              if (window.__captureLoginAccount) {
-                window.__captureLoginAccount(uname, payload.password || '');
+            if (payload) {
+              let uname = payload.username || payload.name || payload.email;
+              if (uname) {
+                if (uname.includes('@')) uname = uname.split('@')[0];
+                localStorage.setItem('farmer_last_user', uname);
+                if (window.__captureLoginAccount) {
+                  window.__captureLoginAccount(uname, payload.password || '');
+                }
               }
             }
           } catch(e) {}
@@ -894,29 +914,17 @@
       <!-- Minimalist In-Game Floating HUD (Overlay on game) -->
       <div id="game-hud">
         <div class="hud-group">
-          <span id="ping-badge" class="hud-badge" title="Gecikme & AFK Koruyucu Aktif">⚡ --ms</span>
-          <span id="fps-counter" class="hud-badge" title="Kare Hızı">-- FPS</span>
-          <span id="dragStatusBadge" class="hud-badge interactive active-mode" title="Sürükle-İşle Modu: Sol tık basılı tutup sürükleyerek tarlaları işle (Kısayol: Ctrl+H)">
-            ⚡ Sürükle: AÇIK
-          </span>
-          <span id="clusterBadge" class="hud-badge interactive active-mode" title="Toplu İşlem: Ctrl + Sol Tık ile temas halindeki tüm tarlaları tek tıkla sırayla işle!">
-            🌱 Toplu: Ctrl+Tık
-          </span>
-          <button id="stopQueueHudBtn" class="hud-btn" style="background: rgba(185, 42, 42, 0.85); border-color: rgba(255, 95, 95, 0.7); font-weight: 800;" title="Karakteri Durdur / Kuyruğu İptal Et (Kısayol: ESC veya Shift+Sol Tık)">
-            🛑 Durdur
-          </button>
+          <span id="worldBadge" class="hud-badge" style="background: rgba(46, 125, 50, 0.85); border-color: #81c784; font-weight: bold;" title="Özel Yerel Sunucu">🌍 World: Private</span>
           <span id="harvestTimerBadge" class="hud-badge alarm-active" style="display:none;" title="Hasat Zaman Sayacı">
             ⏰ <span id="harvestTimerText">--:--</span>
           </span>
         </div>
 
         <div class="hud-group">
-          <button id="quickWheelBtn" class="hud-btn" style="background: rgba(218, 165, 32, 0.75); border-color: #ffd700; color: #fff; font-weight: 700;" title="Çarkıfelek 5x Şans Artırımı Oranları">🎡 5x Çark</button>
-          <button id="quickBackupBtn" class="hud-btn" style="background: rgba(46, 125, 50, 0.75); border-color: #81c784;" title="Çiftliği Yerel Diske Yedekle / Kaydet">💾 Kaydet</button>
-          <button id="quickProfitBtn" class="hud-btn" title="Karlılık & Ekin Rehberi (Ctrl+K)">📊 Ekinler</button>
-          <button id="quickNotepadBtn" class="hud-btn" title="Not Defteri (Ctrl+N)">📝</button>
-          <button id="quickMuteBtn" class="hud-btn" title="Ses Aç/Kapat (Ctrl+M)">🔊</button>
-          <button id="openSettingsBtn" class="hud-btn hud-btn-settings" title="Oyun İçi Ayarlar Menüsü (Ctrl+S)">⚙️ Ayarlar</button>
+          <button id="quickProfitBtn" class="hud-btn" title="Karlılık & Ekin Rehberi (Shift+K)">📊 Ekinler</button>
+          <button id="quickNotepadBtn" class="hud-btn" title="Not Defteri (Shift+N)">📝</button>
+          <button id="quickMuteBtn" class="hud-btn" title="Ses Aç/Kapat (Shift+M)">🔊</button>
+          <button id="openSettingsBtn" class="hud-btn hud-btn-settings" title="Oyun İçi Ayarlar Menüsü (Shift+S)">⚙️ Ayarlar</button>
         </div>
       </div>
 
@@ -964,14 +972,6 @@
           <div class="settings-row">
             <span>Sürükle-İşle Grid Modu (Sol tıkla sürükleyerek sür/gübrele/sula/ek/hasat et):</span>
             <button class="btn-action active" id="settingDragToggle">AÇIK</button>
-          </div>
-          <div class="settings-row">
-            <span>⚡ Toplu Tarla İşleme (Ctrl + Sol Tık etki alanı):</span>
-            <select id="clusterRadiusSelect" class="select-dropdown">
-              <option value="1">4 - 9 Tarla (3x3 Küme - Önerilen)</option>
-              <option value="2">16 Tarla (4x4 Büyük Küme)</option>
-              <option value="3">25+ Tarla (5x5 Mega Alan)</option>
-            </select>
           </div>
           <div class="settings-row">
             <span>Kamera Zum Kontrolleri:</span>
@@ -1027,25 +1027,8 @@
             <button class="btn-action" id="btnOpenProfitFromSettings">📊 Rehberi Aç</button>
           </div>
           <div class="settings-row">
-            <span>Hesap Yöneticisi (Çoklu Hesap & Oto-Giriş):</span>
+            <span>Hesap Yöneticisi:</span>
             <button class="btn-action" id="btnOpenAccountFromSettings">👥 Hesaplar</button>
-          </div>
-        </div>
-
-        <!-- 5. Offline Sandbox & Çarkıfelek 5x Boost -->
-        <div class="settings-section">
-          <div class="settings-section-title">🏕️ Çevrimdışı Mod & Çarkıfelek Oranları</div>
-          <div class="settings-row">
-            <span>Çiftlik Verilerini Sunucuya / Diske Kaydet:</span>
-            <button class="btn-action active" id="btnBackupFarm" style="background:#2e7d32;">💾 Çiftliği Yedekle</button>
-          </div>
-          <div class="settings-row">
-            <span>Çarkıfelek 5x Şans Artırımı:</span>
-            <button class="btn-action" id="btnWheelRates" style="background:linear-gradient(180deg, #ffd700, #ff9900); color:#3d2200; font-weight:bold;">🎡 5x Oranları İncele</button>
-          </div>
-          <div class="settings-row">
-            <span>Yerel Sunucu / VDS Kayıt Durumu:</span>
-            <span id="offlineStatusText" style="font-size:12px; font-weight:bold; color:#2e7d32;">✅ Canlı Senkronize</span>
           </div>
           <div class="settings-row">
             <span>Tarayıcı Önbelleği (Bozuk Dosyaları Temizle):</span>
@@ -1053,19 +1036,18 @@
           </div>
         </div>
 
-        <!-- 6. Kısayollar Bilgisi -->
+        <!-- 5. Kısayollar Bilgisi -->
         <div class="settings-section">
-          <div class="settings-section-title">⌨️ Klavye Kısayolları (Yazı yazarken çakışmaz)</div>
+          <div class="settings-section-title">⌨️ Klavye Kısayolları</div>
           <div style="font-size:11px; color:#5c442c; line-height:1.6;">
-            • <strong>Ctrl + H</strong> : Sürükle-İşle Modu Aç / Kapat<br/>
-            • <strong>Ctrl + S</strong> : Ayarlar Menüsünü Aç / Kapat<br/>
-            • <strong>Ctrl + K</strong> : Karlılık Rehberini Aç / Kapat<br/>
-            • <strong>Ctrl + N</strong> : Not Defterini Aç / Kapat<br/>
-            • <strong>Ctrl + M</strong> : Oyun Sesini Sustur / Aç<br/>
-            • <strong>Ctrl + F</strong> : Tam Ekran Aç / Kapat<br/>
-            • <strong>Ctrl + R</strong> : Kamera ve Zumu Sıfırla<br/>
+            • <strong>Shift + S</strong> : Ayarlar Menüsünü Aç / Kapat<br/>
+            • <strong>Shift + K</strong> : Karlılık Rehberini Aç / Kapat<br/>
+            • <strong>Shift + N</strong> : Not Defterini Aç / Kapat<br/>
+            • <strong>Shift + M</strong> : Oyun Sesini Sustur / Aç<br/>
+            • <strong>Shift + F</strong> : Tam Ekran Aç / Kapat<br/>
+            • <strong>Shift + R</strong> : Kamera ve Zumu Sıfırla<br/>
             • <strong>Sağ Tıkla Sürükle</strong> : Haritada Kamerayı Kaydır<br/>
-            • <strong>Çimene / Yola Tıkla</strong> : Sıradaki Kuyruğu İptal Et (Karakteri durdurur)
+            • <strong>Sol Tıkla Sürükle</strong> : Tarlaları Sürükle-İşle
           </div>
         </div>
       </div>
@@ -1447,31 +1429,25 @@
     let lastClickY = -9999;
     let lastClickTime = 0;
 
-    let clusterRadiusSetting = parseInt(localStorage.getItem('farmer_cluster_radius') || '1', 10);
-    let isClusterRunning = false;
-
     const dragStatusBadge = document.getElementById('dragStatusBadge');
     const settingDragToggle = document.getElementById('settingDragToggle');
-    const clusterBadge = document.getElementById('clusterBadge');
 
     function toggleDragAssist() {
       gridDragActive = !gridDragActive;
-      dragStatusBadge.classList.toggle('active-mode', gridDragActive);
-      dragStatusBadge.textContent = gridDragActive ? '⚡ Sürükle: AÇIK' : '⚡ Sürükle: KAPALI';
-      settingDragToggle.classList.toggle('active', gridDragActive);
-      settingDragToggle.textContent = gridDragActive ? 'AÇIK' : 'KAPALI';
+      if (dragStatusBadge) {
+        dragStatusBadge.classList.toggle('active-mode', gridDragActive);
+        dragStatusBadge.textContent = gridDragActive ? '⚡ Sürükle: AÇIK' : '⚡ Sürükle: KAPALI';
+      }
+      if (settingDragToggle) {
+        settingDragToggle.classList.toggle('active', gridDragActive);
+        settingDragToggle.textContent = gridDragActive ? 'AÇIK' : 'KAPALI';
+      }
       showToast(gridDragActive 
-        ? 'Sürükle-İşle Aktif! (Sol tık basılı tutup sürükleyerek tarlaları işle. Gezinmek için Sağ Tıkla sürükle)'
-        : 'Standart Tıklama Moduna Dönüldü');
+        ? 'Sürükle-İşle Aktif! (Sol tık basılı tutup sürükleyerek tarlaları işle)'
+        : 'Standart Tıklama Modu');
     }
-    dragStatusBadge.addEventListener('click', toggleDragAssist);
-    settingDragToggle.addEventListener('click', toggleDragAssist);
-
-    if (clusterBadge) {
-      clusterBadge.addEventListener('click', () => {
-        showToast('🌱 Toplu İşlem: Herhangi bir tarlaya Ctrl + Sol Tık yapın, temas halindeki tüm tarlalar otomatik sırayla işlensin!');
-      });
-    }
+    if (dragStatusBadge) dragStatusBadge.addEventListener('click', toggleDragAssist);
+    if (settingDragToggle) settingDragToggle.addEventListener('click', toggleDragAssist);
 
     let lastPanX = 0, lastPanY = 0;
 
@@ -1502,84 +1478,6 @@
       }, 12);
     }
 
-    function createClusterRipple(x, y) {
-      const ripple = document.createElement('div');
-      ripple.className = 'cluster-ripple';
-      ripple.style.left = x + 'px';
-      ripple.style.top = y + 'px';
-      document.body.appendChild(ripple);
-      setTimeout(() => ripple.remove(), 750);
-    }
-
-    // Akıllı Toplu Tarla İşleme: Tıklanan tarlayı ve temas halindeki tüm tarlaları boşluksuz, profesyonel izometrik tarama ile sırayla kuyruğa alır
-    function runClusterAction(originX, originY) {
-      if (isClusterRunning) return;
-      isClusterRunning = true;
-
-      createClusterRipple(originX, originY);
-      try { playHarvestChime(); } catch(e) {}
-
-      const zoom = currentZoomFactor || 1.0;
-      const DX = Math.round(58 * zoom);
-      const DY = Math.round(29 * zoom);
-
-      // Grid noktaları ve ara köprü (interstitial) noktaları:
-      // Tarlanın neresine tıklanırsa tıklansın ve zum ne olursa olsun boşluk bırakmaz
-      const rawPoints = [];
-      const maxR = clusterRadiusSetting >= 3 ? 3 : (clusterRadiusSetting >= 2 ? 2 : 1);
-
-      for (let r = -maxR; r <= maxR; r++) {
-        for (let c = -maxR; c <= maxR; c++) {
-          rawPoints.push([ (c - r) * DX, (c + r) * DY ]);
-        }
-      }
-
-      // Ara köprü noktaları (köşe tıklamalarında veya ara boşluklarda kayıp olmasını engeller)
-      for (const r of [-0.5, 0.5]) {
-        for (const c of [-0.5, 0.5]) {
-          rawPoints.push([ (c - r) * DX, (c + r) * DY ]);
-        }
-      }
-      for (const s of [-1, 1]) {
-        rawPoints.push([ 0, s * DY ]);
-        rawPoints.push([ s * DX, 0 ]);
-        rawPoints.push([ s * DX * 0.7, s * DY * 0.7 ]);
-        rawPoints.push([ -s * DX * 0.7, s * DY * 0.7 ]);
-      }
-
-      // Merkezden dışa doğru sırala: Önce kullanıcının tıkladığı merkez tarla, sonra en yakın komşular işlenir
-      rawPoints.sort((a, b) => (a[0]*a[0] + a[1]*a[1]) - (b[0]*b[0] + b[1]*b[1]));
-
-      // 12px'den yakın yinelenen noktaları ayıkla
-      const offsets = [];
-      for (const pt of rawPoints) {
-        if (!offsets.some(o => (o[0]-pt[0])**2 + (o[1]-pt[1])**2 < 144)) {
-          offsets.push(pt);
-        }
-      }
-
-      showToast(`🌾 Toplu İşlem: Temas halindeki tarlalar taranıyor... (${offsets.length} nokta)`);
-
-      const stepDelay = 28; // ms gecikme ile Unity eylem kuyruğuna kusursuz iletim
-      offsets.forEach(([ox, oy], idx) => {
-        setTimeout(() => {
-          const targetX = Math.round(originX + ox);
-          const targetY = Math.round(originY + oy);
-          const rect = canvas.getBoundingClientRect();
-          if (targetX >= rect.left + 5 && targetX <= rect.right - 5 && targetY >= rect.top + 5 && targetY <= rect.bottom - 5) {
-            dispatchDiscreteTileClick(targetX, targetY);
-          }
-
-          if (idx === offsets.length - 1) {
-            setTimeout(() => {
-              isClusterRunning = false;
-              showToast('✅ Toplu Tarla İşleme Tamamlandı (Tüm tarlalar kuyrukta!)');
-            }, 60);
-          }
-        }, idx * stepDelay);
-      });
-    }
-
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Space' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') {
         isSpaceDown = true;
@@ -1592,23 +1490,7 @@
     canvas.addEventListener('mousedown', (e) => {
       if (e.__synthetic) return;
 
-      // 1. Shift + Sol Tık: Kuyruğu güvenle durdur!
-      if (e.button === 0 && e.shiftKey) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        stopActionQueueSafely();
-        return;
-      }
-
-      // 2. Ctrl veya Cmd + Sol Tık: Akıllı Toplu Tarla İşleme!
-      if (e.button === 0 && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        runClusterAction(e.clientX, e.clientY);
-        return;
-      }
-
-      // 3. Standart Sol Tık: Sürükle-İşle için basılı tutmayı takip et
+      // Standart Sol Tık: Sürükle-İşle için basılı tutmayı takip et
       if (e.button === 0) {
         isLeftMouseDown = true;
         lastClickX = e.clientX;
@@ -1663,13 +1545,6 @@
       }
     }
 
-    const stopQueueHudBtn = document.getElementById('stopQueueHudBtn');
-    if (stopQueueHudBtn) {
-      stopQueueHudBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        stopActionQueueSafely();
-      });
-    }
 
     window.addEventListener('mousemove', (e) => {
       if (e.__synthetic) return;
@@ -2296,62 +2171,11 @@
       }
     };
 
-    async function attemptAutoLogin() {
-      // Önce VDS sunucusundan kayıtlı hesapları çek (başka PC'den girildiğinde hazır olması için)
-      const accs = await syncAccountsWithServer();
-      const def = accs.find(a => a.isDefault) || accs[0];
-      if (!def || !def.username || !def.password) return;
-
-      try {
-        const raw = localStorage.getItem('vp_website_session');
-        if (raw) {
-          const sess = JSON.parse(raw);
-          if (sess && sess.expiresAt && sess.expiresAt > Date.now() + 60000 && sess.loginName === def.username) {
-            console.log('🌾 Oturum hala geçerli:', def.username);
-            return;
-          }
-        }
-      } catch(e) {}
-
-      console.log('🌾 Bellekten / VDS sunucudan otomatik giriş yapılıyor:', def.username);
-      try {
-        const res = await fetch('/game/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            username: def.username,
-            password: def.password,
-            clientId: '391616009590603778'
-          })
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data && data.idToken) {
-            const session = {
-              idToken: data.idToken,
-              refreshToken: data.refreshToken,
-              expiresAt: Date.now() + (data.expiresIn || 86400) * 1000,
-              loginName: def.username
-            };
-            localStorage.setItem('vp_website_session', JSON.stringify(session));
-            localStorage.setItem('farmer_last_user', def.username);
-            window.__gameAuthToken = 'Bearer ' + data.idToken;
-            showToast(`🌾 Otomatik Giriş Yapıldı: ${def.username}`);
-          }
-        }
-      } catch(e) {
-        console.warn('Otomatik giriş denemesi:', e);
-      }
-    }
-    // Execute auto login immediately
-    attemptAutoLogin();
-
     function renderAccounts() {
       const accs = getAccounts();
       accountsList.innerHTML = '';
       if (accs.length === 0) {
-        accountsList.innerHTML = '<p style="font-size:12px; color:#888;">Henüz kayıtlı çiftliğiniz yok. Aşağıdan kullanıcı adı ve şifre belirleyip ilk vanilla çiftliğinizi açabilirsiniz.</p>';
-        accountModal.classList.add('active');
+        accountsList.innerHTML = '<p style="font-size:12px; color:#888;">Henüz kayıtlı çiftlik bulunmuyor. Aşağıdan kullanıcı adı ve şifre belirleyip vanilla çiftliğinizi açabilirsiniz.</p>';
         return;
       }
       accs.forEach((acc, idx) => {
@@ -2360,12 +2184,11 @@
         item.innerHTML = `
           <div style="display:flex; align-items:center;">
             <span>🌾 <strong>${acc.username}</strong></span>
-            ${acc.isDefault ? '<span class="account-badge-default">VARSAYILAN</span>' : ''}
+            ${acc.isDefault ? '<span class="account-badge-default">AKTİF</span>' : ''}
           </div>
           <div style="display:flex; gap:6px;">
             <button class="btn-action" style="padding:3px 8px; font-size:11px; background:#2e7d32;" onclick="loginWithAccount(${idx})">🚀 Giriş Yap</button>
             ${!acc.isDefault ? `<button class="btn-action" style="padding:3px 8px; font-size:11px;" onclick="setDefaultAccount(${idx})">⭐ Varsayılan Yap</button>` : ''}
-            <button class="btn-action" style="padding:3px 8px; font-size:11px; background:#a33;" onclick="deleteAccount(${idx})">🗑️</button>
           </div>
         `;
         accountsList.appendChild(item);
@@ -2383,21 +2206,6 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'set_default', username: accs[idx].username })
-      }).catch(() => {});
-    };
-
-    window.deleteAccount = function(idx) {
-      const accs = getAccounts();
-      if (!accs[idx]) return;
-      const delUser = accs[idx].username;
-      accs.splice(idx, 1);
-      if (accs.length > 0 && !accs.some(a => a.isDefault)) accs[0].isDefault = true;
-      saveAccounts(accs);
-      renderAccounts();
-      fetch('/api/accounts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'delete', username: delUser })
       }).catch(() => {});
     };
 
@@ -2533,15 +2341,12 @@
         return;
       }
 
-      // User must hold Ctrl or Cmd for shortcuts!
-      if (!e.ctrlKey && !e.metaKey) return;
+      // User must hold Shift for shortcuts!
+      if (!e.shiftKey) return;
       if (isInput) return;
 
       const key = e.key.toLowerCase();
-      if (key === 'h') {
-        e.preventDefault();
-        toggleDragAssist();
-      } else if (key === 's') {
+      if (key === 's') {
         e.preventDefault();
         toggleSettingsModal();
       } else if (key === 'k') {
@@ -2575,16 +2380,6 @@
     const STORAGE_KEY = 'farmer_reborn_dpr';
     const savedSetting = localStorage.getItem(STORAGE_KEY) || '1.0';
     dprSelect.value = savedSetting;
-
-    const clusterRadiusSelect = document.getElementById('clusterRadiusSelect');
-    if (clusterRadiusSelect) {
-      clusterRadiusSelect.value = clusterRadiusSetting.toString();
-      clusterRadiusSelect.addEventListener('change', () => {
-        clusterRadiusSetting = parseInt(clusterRadiusSelect.value, 10) || 1;
-        localStorage.setItem('farmer_cluster_radius', clusterRadiusSetting.toString());
-        showToast(`Toplu İşleme Alanı: ${clusterRadiusSelect.options[clusterRadiusSelect.selectedIndex].text}`);
-      });
-    }
 
     function getCurrentDpr() {
       return parseFloat(dprSelect.value) || 1.0;

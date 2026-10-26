@@ -38,6 +38,7 @@ IS_OFFLINE_MODE = True # Standalone Private Server enabled by default
 REMOTE_HOST = "https://farmerreborn.de"
 LAST_AUTH_HEADER = None
 LAST_LOGGED_IN_USER = None
+WS_TOKEN_TO_USER = {}
 DEFAULT_PLAYER_IDENTITY = "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9"
 DEFAULT_PLAYER_IDENTITY_BYTES = bytes.fromhex("a9e86f28720b66d4df70c58bedc14058d1a56ab43b0e9b90431d118a183600c2")
 
@@ -108,6 +109,23 @@ try:
 except Exception:
     pass
 
+ACHIEVEMENTS_BY_ID = {}
+try:
+    with open(os.path.join(OFFLINE_DIR, "achievement_config.json"), "r", encoding="utf-8") as f:
+        ach_data = json.load(f)
+        for r in ach_data[0].get("rows", []):
+            try:
+                ths = json.loads(r[3])
+            except Exception:
+                ths = []
+            ACHIEVEMENTS_BY_ID[r[0]] = {
+                "id": r[0],
+                "name": r[1],
+                "thresholds": ths
+            }
+except Exception:
+    pass
+
 EXPANSIONS_CONFIG = [
     {"expansion_id": 0, "cost_money": 0, "cost_gold": 3, "farm_size": 10, "xp": 100, "required_level": 1},
     {"expansion_id": 1, "cost_money": 5000, "cost_gold": 0, "farm_size": 10, "xp": 300, "required_level": 3},
@@ -147,7 +165,14 @@ def load_user_save(username=None):
     uname = (username or "Farmer").strip()
     save_file = os.path.join(OFFLINE_DIR, f"savegame_{uname}.json")
     if not os.path.exists(save_file):
-        save_file = os.path.join(OFFLINE_DIR, "savegame.json")
+        lower_file = os.path.join(OFFLINE_DIR, f"savegame_{uname.lower()}.json")
+        if os.path.exists(lower_file):
+            save_file = lower_file
+        else:
+            saves_file = os.path.join(OFFLINE_DIR, "saves", f"{uname.lower()}.json")
+            if os.path.exists(saves_file):
+                save_file = saves_file
+
     if os.path.exists(save_file):
         try:
             with open(save_file, "r", encoding="utf-8") as f:
@@ -188,6 +213,8 @@ def load_user_save(username=None):
             entry["finish_time"] = now_ms + (entry.get("finish_offset_min", 0) * 60000)
         else:
             entry["finish_time"] = 0
+        entry["fertilizer_state"] = 0
+        entry["has_magic_dust"] = False
         starter_tiles.append(entry)
 
     starter = {
@@ -200,7 +227,19 @@ def load_user_save(username=None):
         "farm_size": 32,
         "spin_tickets": 1,
         "money_spin_tickets": 1,
+        "fuel": 1000,
+        "refresher": 0,
+        "fertilizer": 0,
+        "premium_fertilizer": 0,
+        "feed": 0,
+        "premium_feed": 0,
+        "magic_dust": 0,
+        "job_energy": 1500,
+        "wf_trees": 0,
+        "wf_animals": 0,
+        "pass_xp": 0,
         "farm_tiles": starter_tiles,
+        "achievements": {},
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
     }
     save_user_save(starter, uname)
@@ -212,15 +251,12 @@ def save_user_save(save_data, username=None):
         save_path = os.path.join(OFFLINE_DIR, f"savegame_{uname}.json")
         with open(save_path, "w", encoding="utf-8") as f:
             json.dump(save_data, f, indent=2, ensure_ascii=False)
-        main_save = os.path.join(OFFLINE_DIR, "savegame.json")
-        with open(main_save, "w", encoding="utf-8") as f:
-            json.dump(save_data, f, indent=2, ensure_ascii=False)
         return True
     except Exception as e:
         sys.stdout.write(f"❌ [SAVE ERROR] {e}\n")
         return False
 
-def make_starter_tile(tile_id, owner_id_hex, r, c, crop_id=0, field_state=1, object_id=1, object_type=0, finish_time=0, size_row=1, size_col=1):
+def make_starter_tile(tile_id, owner_id_hex, r, c, crop_id=0, field_state=1, object_id=1, object_type=0, finish_time=0, size_row=1, size_col=1, fertilizer_state=0, has_magic_dust=False):
     if isinstance(owner_id_hex, (bytes, bytearray)) and len(owner_id_hex) == 32:
         id_bytes = bytes(owner_id_hex)
     else:
@@ -235,15 +271,49 @@ def make_starter_tile(tile_id, owner_id_hex, r, c, crop_id=0, field_state=1, obj
     b.extend(struct.pack('<B', object_type))       # 5: object_type (1)
     b.extend(struct.pack('<B', 0))                 # 6: rotation (1)
     b.extend(struct.pack('<Q', finish_time))       # 7: finish_time (8)
-    b.extend(struct.pack('<B', 0))                 # 8: fertilizer_state (1)
+    b.extend(struct.pack('<B', int(fertilizer_state))) # 8: fertilizer_state (1)
     b.extend(struct.pack('<H', crop_id))           # 9: crop_id (2)
     b.extend(struct.pack('<B', field_state))       # 10: field_state (1, 1=plowed, 2=seeded)
     b.extend(struct.pack('<B', 0))                 # 11: expansion_level (1)
-    b.extend(struct.pack('<?', False))             # 12: has_magic_dust (1)
+    b.extend(struct.pack('<?', bool(has_magic_dust))) # 12: has_magic_dust (1)
     b.extend(struct.pack('<I', 0))                 # 13: additional_data (4)
     b.extend(struct.pack('<B', size_row))          # 14: size_row (1)
     b.extend(struct.pack('<B', size_col))          # 15: size_col (1)
     return bytes(b)
+
+def make_achievement_row(ach_id, ident_bytes, achievement_type_id, count, level=0):
+    b = bytearray()
+    b.extend(struct.pack('<Q', int(ach_id)))              # 0: id (8)
+    b.extend(ident_bytes)                                # 1: identity (32)
+    b.extend(struct.pack('<H', int(achievement_type_id))) # 2: achievementId (2)
+    b.extend(struct.pack('<i', int(count)))              # 3: count (4)
+    b.extend(struct.pack('<I', 2) + b'[]')               # 4: distinctIds (6)
+    b.extend(struct.pack('<B', int(level)))              # 5: level (1)
+    return bytes(b)
+
+def update_user_achievement(user_save, ident_bytes, ach_type_id, delta):
+    achievements = user_save.setdefault('achievements', {})
+    ach_str = str(ach_type_id)
+    entry = achievements.setdefault(ach_str, {"count": 0, "level": 0})
+    old_count = entry.get('count', 0)
+    old_level = entry.get('level', 0)
+    new_count = old_count + delta
+    entry['count'] = new_count
+
+    cfg = ACHIEVEMENTS_BY_ID.get(ach_type_id)
+    if cfg and cfg.get('thresholds'):
+        thresholds = cfg['thresholds']
+        lvl = 0
+        for idx, th in enumerate(thresholds):
+            if new_count >= th:
+                lvl = idx + 1
+            else:
+                break
+        entry['level'] = lvl
+
+    old_row = make_achievement_row(ach_type_id + 1, ident_bytes, ach_type_id, old_count, old_level)
+    new_row = make_achievement_row(ach_type_id + 1, ident_bytes, ach_type_id, new_count, entry['level'])
+    return (b'achievement', 53, new_row, old_row)
 
 def build_starter_farm_tile_packet(req_id, qid, owner_id_hex, tiles=None, presence_bytes=None):
     if tiles is None:
@@ -257,7 +327,9 @@ def build_starter_farm_tile_packet(req_id, qid, owner_id_hex, tiles=None, presen
                 object_type=t.get('object_type', 0),
                 finish_time=now_ms + (t.get('finish_offset_min', 0) * 60000) if (t.get('field_state') == 2 or t.get('object_type', 0) != 0) else t.get('finish_time', 0),
                 size_row=t.get('size_row', 1),
-                size_col=t.get('size_col', 1)
+                size_col=t.get('size_col', 1),
+                fertilizer_state=t.get('fertilizer_state', 0),
+                has_magic_dust=t.get('has_magic_dust', False)
             )
             for t in OFFICIAL_STARTING_TILES
         ]
@@ -380,7 +452,7 @@ def make_player_presence(ident_bytes, username, r=16, c=16, target_r=16, target_
     struct.pack_into('<HHHH', pp, 76, r, c, target_r, target_c)
     if move_time > 0:
         arrival = move_time + max(400, travel_ms)
-        struct.pack_into('<QQQ', pp, 84, move_time, move_time, arrival)
+        struct.pack_into('<QQQ', pp, 84, move_time, arrival, move_time)
         struct.pack_into('<Q', pp, 115, move_time)
     return bytes(pp)
 
@@ -440,7 +512,6 @@ def build_tag4(tables):
     if not tables:
         return b''
     pkt = bytearray()
-    pkt.append(0x00) # uncompressed
     pkt.append(0x04) # Tag 4 (TransactionUpdate)
 
     from collections import defaultdict
@@ -486,7 +557,6 @@ def build_tag6(req_id, tables=None):
     if tables is None:
         tables = []
     pkt = bytearray()
-    pkt.append(0x00) # uncompressed
     pkt.append(0x06) # Tag 6 (ReducerResult)
     pkt.extend(struct.pack('<I', req_id))
     pkt.extend(struct.pack('<Q', int(time.time() * 1000000))) # micros
@@ -758,14 +828,30 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             content_length = int(self.headers.get('Content-Length', 0))
             if content_length > 0: self.rfile.read(content_length)
             auth_hdr = self.headers.get('Authorization', '')
-            token_val = auth_hdr.split('Bearer ', 1)[1].strip() if 'Bearer ' in auth_hdr else secrets.token_urlsafe(32)
+            token_val = secrets.token_urlsafe(32)
+            username = None
+            if 'Bearer ' in auth_hdr:
+                id_tok = auth_hdr.split('Bearer ', 1)[1].strip()
+                username = WS_TOKEN_TO_USER.get(id_tok)
+                if not username:
+                    try:
+                        parts = id_tok.split('.')
+                        if len(parts) >= 2:
+                            pad = len(parts[1]) % 4
+                            p_b64 = parts[1] + ('=' * (4 - pad) if pad else '')
+                            jwt_payload = json.loads(base64.urlsafe_b64decode(p_b64).decode('utf-8'))
+                            username = jwt_payload.get('name') or jwt_payload.get('username')
+                    except Exception:
+                        pass
+            if username:
+                WS_TOKEN_TO_USER[token_val] = username
             resp_bytes = json.dumps({"token": token_val}).encode('utf-8')
             self.send_response(200)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
             self.send_header('Content-Length', str(len(resp_bytes)))
             self.end_headers()
             self.wfile.write(resp_bytes)
-            self.log_message("🔑 [WEBSOCKET TOKEN] websocket-token exchange başarılı")
+            self.log_message(f"🔑 [WEBSOCKET TOKEN] websocket-token exchange başarılı (Kullanıcı: {username or 'Bilinmiyor'})")
             return
 
         # 🔑 AUTH REFRESH
@@ -801,10 +887,22 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                 payload = json.loads(body.decode('utf-8'))
             except Exception:
                 payload = {}
-            username = (payload.get('username') or '').strip()
+            username = (payload.get('username') or payload.get('email') or payload.get('name') or '').strip()
+            if '@' in username:
+                username = username.split('@')[0]
             password = payload.get('password') or ''
             if not username or not password:
                 resp_bytes = json.dumps({"status": "error", "message": "Kullanıcı adı ve şifre zorunludur."}).encode('utf-8')
+                self.send_response(400)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.send_header('Content-Length', str(len(resp_bytes)))
+                self.end_headers()
+                self.wfile.write(resp_bytes)
+                return
+
+            users = load_users()
+            if username.lower() in users:
+                resp_bytes = json.dumps({"status": "error", "message": "Bu kullanıcı adı zaten alınmış."}).encode('utf-8')
                 self.send_response(400)
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
                 self.send_header('Content-Length', str(len(resp_bytes)))
@@ -834,7 +932,6 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             save_accounts(accs)
 
             # Store in users.json
-            users = load_users()
             users[username.lower()] = {
                 "username": username,
                 "password": password,
@@ -848,6 +945,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             payload_b64 = base64.urlsafe_b64encode(json.dumps(jwt_payload).encode('utf-8')).decode('utf-8').rstrip('=')
             sig = base64.urlsafe_b64encode(hashlib.sha256(f"{header_b64}.{payload_b64}".encode('utf-8')).digest()).decode('utf-8').rstrip('=')
             id_token = f"{header_b64}.{payload_b64}.{sig}"
+            WS_TOKEN_TO_USER[id_token] = username
 
             res = {
                 "status": "ok",
@@ -858,7 +956,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                 "identity": ident
             }
             resp_bytes = json.dumps(res).encode('utf-8')
-            self.log_message(f"🌾 [KAYIT TAMAMLANDI] Yeni vanilla çiftlik oluşturuldu: {username} (Seviye 1, 2.500 Para, 20 Altın, 6 Tarla)")
+            self.log_message(f"🌾 [KAYIT TAMAMLANDI] Yeni vanilla çiftlik oluşturuldu: {username} (Seviye 1, 2.500 Para, 20 Altın, 18 Tarla/Obje)")
             self.send_response(200)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
             self.send_header('Content-Length', str(len(resp_bytes)))
@@ -879,67 +977,52 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             users = load_users()
             u_entry = users.get(username.lower())
             if not u_entry:
-                accs = load_accounts()
-                acc = next((a for a in accs if a.get('username', '').lower() == username.lower()), None)
-                if acc:
-                    u_entry = {"username": acc['username'], "password": acc.get('password', ''), "identity": "0xc200" + secrets.token_hex(30)}
-                elif username:
-                    # Auto-create fresh vanilla account on login if it doesn't exist yet
-                    ident = "0xc200" + secrets.token_hex(30)
-                    u_entry = {
-                        "username": username,
-                        "password": password,
-                        "identity": ident,
-                        "createdAt": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-                    }
-                    users[username.lower()] = u_entry
-                    save_users(users)
-                    if not any(a.get('username', '').lower() == username.lower() for a in accs):
-                        accs.append({
-                            "username": username,
-                            "password": password,
-                            "isDefault": len(accs) == 0,
-                            "addedAt": u_entry["createdAt"]
-                        })
-                        save_accounts(accs)
-                    load_user_save(username)
-
-            if u_entry and (not u_entry.get('password') or u_entry.get('password') == password):
-                LAST_LOGGED_IN_USER = u_entry['username']
-                accs = load_accounts()
-                for a in accs:
-                    a['isDefault'] = (a.get('username', '').lower() == u_entry['username'].lower())
-                save_accounts(accs)
-                now = int(time.time())
-                ident = u_entry.get('identity', "0xc200" + secrets.token_hex(30))
-                header_b64 = base64.urlsafe_b64encode(b'{"typ":"JWT","alg":"HS256"}').decode('utf-8').rstrip('=')
-                jwt_payload = {"sub": ident, "name": u_entry['username'], "iat": now, "exp": now + 86400}
-                payload_b64 = base64.urlsafe_b64encode(json.dumps(jwt_payload).encode('utf-8')).decode('utf-8').rstrip('=')
-                sig = base64.urlsafe_b64encode(hashlib.sha256(f"{header_b64}.{payload_b64}".encode('utf-8')).digest()).decode('utf-8').rstrip('=')
-                id_token = f"{header_b64}.{payload_b64}.{sig}"
-                res = {
-                    "status": "ok",
-                    "idToken": id_token,
-                    "refreshToken": secrets.token_urlsafe(32),
-                    "expiresIn": 86400,
-                    "username": u_entry['username'],
-                    "identity": ident
-                }
-                resp_bytes = json.dumps(res).encode('utf-8')
-                self.send_response(200)
-                self.send_header('Content-Type', 'application/json; charset=utf-8')
-                self.send_header('Content-Length', str(len(resp_bytes)))
-                self.end_headers()
-                self.wfile.write(resp_bytes)
-                return
-            else:
-                resp_bytes = json.dumps({"status": "error", "message": "Hatalı kullanıcı adı veya şifre"}).encode('utf-8')
+                resp_bytes = json.dumps({"status": "error", "message": "Kullanıcı bulunamadı. Lütfen kayıt olun."}).encode('utf-8')
                 self.send_response(401)
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
                 self.send_header('Content-Length', str(len(resp_bytes)))
                 self.end_headers()
                 self.wfile.write(resp_bytes)
                 return
+
+            if u_entry.get('password') and u_entry.get('password') != password:
+                resp_bytes = json.dumps({"status": "error", "message": "Hatalı şifre."}).encode('utf-8')
+                self.send_response(401)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.send_header('Content-Length', str(len(resp_bytes)))
+                self.end_headers()
+                self.wfile.write(resp_bytes)
+                return
+
+            LAST_LOGGED_IN_USER = u_entry['username']
+            accs = load_accounts()
+            for a in accs:
+                a['isDefault'] = (a.get('username', '').lower() == u_entry['username'].lower())
+            save_accounts(accs)
+            now = int(time.time())
+            ident = u_entry.get('identity', "0xc200" + secrets.token_hex(30))
+            header_b64 = base64.urlsafe_b64encode(b'{"typ":"JWT","alg":"HS256"}').decode('utf-8').rstrip('=')
+            jwt_payload = {"sub": ident, "name": u_entry['username'], "iat": now, "exp": now + 86400}
+            payload_b64 = base64.urlsafe_b64encode(json.dumps(jwt_payload).encode('utf-8')).decode('utf-8').rstrip('=')
+            sig = base64.urlsafe_b64encode(hashlib.sha256(f"{header_b64}.{payload_b64}".encode('utf-8')).digest()).decode('utf-8').rstrip('=')
+            id_token = f"{header_b64}.{payload_b64}.{sig}"
+            WS_TOKEN_TO_USER[id_token] = u_entry['username']
+            res = {
+                "status": "ok",
+                "idToken": id_token,
+                "refreshToken": secrets.token_urlsafe(32),
+                "expiresIn": 86400,
+                "username": u_entry['username'],
+                "identity": ident
+            }
+            resp_bytes = json.dumps(res).encode('utf-8')
+            self.log_message(f"🌾 [GİRİŞ BAŞARILI] {u_entry['username']} sunucuya bağlandı")
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Content-Length', str(len(resp_bytes)))
+            self.end_headers()
+            self.wfile.write(resp_bytes)
+            return
 
         # Offline Backup API
         if norm_path.startswith('/api/offline/backup'):
@@ -1157,31 +1240,38 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
         self.connection.sendall(handshake_resp.encode('utf-8'))
         self.log_message("🌾 [PRIVATE SERVER] WebSocket Handshake Başarılı (v2.bsatn.spacetimedb)")
 
-        # Determine user from JWT in Authorization header or accounts
+        # Determine user from query parameters, token mapping, or JWT
         username = None
-        auth_hdr = self.headers.get('Authorization') or LAST_AUTH_HEADER or ''
-        if 'Bearer ' in auth_hdr:
-            token = auth_hdr.split('Bearer ', 1)[1].strip()
-            try:
-                parts = token.split('.')
-                if len(parts) >= 2:
-                    pad = len(parts[1]) % 4
-                    p_b64 = parts[1] + ('=' * (4 - pad) if pad else '')
-                    jwt_payload = json.loads(base64.urlsafe_b64decode(p_b64).decode('utf-8'))
-                    username = jwt_payload.get('name') or jwt_payload.get('username')
-            except Exception:
-                pass
+        parsed_url = urllib.parse.urlparse(self.path)
+        qs = urllib.parse.parse_qs(parsed_url.query)
+        if 'user' in qs:
+            username = qs['user'][0]
+        elif 'token' in qs:
+            username = WS_TOKEN_TO_USER.get(qs['token'][0])
 
         if not username:
-            if LAST_LOGGED_IN_USER:
-                username = LAST_LOGGED_IN_USER
+            auth_hdr = self.headers.get('Authorization') or LAST_AUTH_HEADER or ''
+            if 'Bearer ' in auth_hdr:
+                token = auth_hdr.split('Bearer ', 1)[1].strip()
+                username = WS_TOKEN_TO_USER.get(token)
+                if not username:
+                    try:
+                        parts = token.split('.')
+                        if len(parts) >= 2:
+                            pad = len(parts[1]) % 4
+                            p_b64 = parts[1] + ('=' * (4 - pad) if pad else '')
+                            jwt_payload = json.loads(base64.urlsafe_b64decode(p_b64).decode('utf-8'))
+                            username = jwt_payload.get('name') or jwt_payload.get('username')
+                    except Exception:
+                        pass
+
+        if not username:
+            accs = load_accounts()
+            if accs:
+                def_acc = next((a for a in accs if a.get('isDefault')), accs[0])
+                username = def_acc.get('username')
             else:
-                accs = load_accounts()
-                if accs:
-                    def_acc = next((a for a in accs if a.get('isDefault')), accs[0])
-                    username = def_acc.get('username')
-                else:
-                    username = "Farmer"
+                username = "Farmer"
 
         user_save = load_user_save(username)
         user_ident = DEFAULT_PLAYER_IDENTITY
@@ -1262,11 +1352,21 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                     send_fragmented_ws(sock, template, chunk_size=4096, lock=ws_lock)
                     # Initialize player wallet, spin ticket resources and active quests
                     init_wallet = make_wallet_row(ident_bytes, user_save.get('money', 2500), user_save.get('gold', 20), user_save.get('xp', 0))
-                    init_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 1), user_save.get('money_spin_tickets', 1), user_save.get('pass_xp', 0))
+                    init_res = make_resources_row(ident_bytes, user_save=user_save)
                     tag4_tables = [
                         (b'my_resources', 147, init_res, b''),
                         (b'player_wallet', 56, init_wallet, b'')
                     ]
+                    # Send all achievements
+                    ach_updates = []
+                    for ach_id in sorted(ACHIEVEMENTS_BY_ID.keys()):
+                        ach_str = str(ach_id)
+                        entry = user_save.get('achievements', {}).get(ach_str, {"count": 0, "level": 0})
+                        ach_updates.append(make_achievement_row(
+                            ach_id + 1, ident_bytes, ach_id, entry.get('count', 0), entry.get('level', 0)
+                        ))
+                    if ach_updates:
+                        tag4_tables.append((b'achievement', 53, b''.join(ach_updates), b''))
                     if user_save.get('quests'):
                         q_bytes = b''.join([
                             make_quest_slot_row(
@@ -1307,7 +1407,9 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             object_type=t.get('object_type', 0),
                             finish_time=t.get('finish_time') if t.get('finish_time') else (now_ms + (t.get('finish_offset_min', 0) * 60000) if (t.get('field_state') == 2 or t.get('object_type', 0) != 0) else 0),
                             size_row=t.get('size_row', 1),
-                            size_col=t.get('size_col', 1)
+                            size_col=t.get('size_col', 1),
+                            fertilizer_state=t.get('fertilizer_state', 0),
+                            has_magic_dust=t.get('has_magic_dust', False)
                         )
                         for t in user_save.get('farm_tiles', [])
                     ]
@@ -1386,7 +1488,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         safe_send(pack_ws_frame(tag6_pkt))
                         continue
 
-                    # 🎡 WHEEL OF FORTUNE REDUCER: 60% CHANCE FOR 50 GOLD / GOLD TICKET
+                    # 🎡 WHEEL OF FORTUNE REDUCER: Realistic & Profitable Drop Rates
                     if rname == 'spin_wheel':
                         spin_counter += 1
                         count = args[0] if len(args) > 0 else 1
@@ -1411,35 +1513,107 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         if is_gold_wheel:
                             if user_save.get('spin_tickets', 0) > 0:
                                 user_save['spin_tickets'] -= 1
-                            if roll < 0.60:
-                                won_gold = 50
-                                won_money = 0
+                            # Gold wheel:
+                            # 35% Gold (50) [slot 7]
+                            # 20% Gold Spin Ticket (1) [slot 2]
+                            # 15% Money (10,000) [slot 6]
+                            # 15% XP (5,000) [slot 0]
+                            # 5% Premium Fertilizer (500) [slot 1]
+                            # 5% Premium Feed (500) [slot 5]
+                            # 3% Job Energy (1,000) [slot 4]
+                            # 2% Magic Dust (250) [slot 3]
+                            if roll < 0.35:
                                 reward_type = 1 # gold
                                 reward_amount = 50
-                                self.log_message(f"🎡🔥 [60% ŞANS TUTTU!] 50 ALTIN KAZANILDI! (Çevirme #{spin_counter}, Roll: {roll:.3f})")
-                            else:
-                                won_gold = 0
-                                won_money = 1000
+                                user_save['gold'] = user_save.get('gold', 20) + reward_amount
+                                self.log_message(f"🎡💰 [ALTIN ÇARKI] 50 ALTIN KAZANILDI! (Roll: {roll:.3f})")
+                            elif roll < 0.55: # +20%
+                                reward_type = 12 # spinTickets
+                                reward_amount = 1
+                                user_save['spin_tickets'] = user_save.get('spin_tickets', 0) + reward_amount
+                                self.log_message(f"🎡🎟️ [ALTIN ÇARKI] 1 Altın Çark Bileti Kazanıldı! (Roll: {roll:.3f})")
+                            elif roll < 0.70: # +15%
                                 reward_type = 0 # money
+                                reward_amount = 10000
+                                user_save['money'] = user_save.get('money', 2500) + reward_amount
+                                self.log_message(f"🎡💵 [ALTIN ÇARKI] 10.000 Para Kazanıldı! (Roll: {roll:.3f})")
+                            elif roll < 0.85: # +15%
+                                reward_type = 2 # xp
+                                reward_amount = 5000
+                                user_save['xp'] = user_save.get('xp', 0) + reward_amount
+                                self.log_message(f"🎡⭐ [ALTIN ÇARKI] 5.000 XP Kazanıldı! (Roll: {roll:.3f})")
+                            elif roll < 0.90: # +5%
+                                reward_type = 5 # premiumFertilizer
+                                reward_amount = 500
+                                user_save['premium_fertilizer'] = user_save.get('premium_fertilizer', 0) + reward_amount
+                                self.log_message(f"🎡🧪 [ALTIN ÇARKI] 500 Altın Gübre Kazanıldı! (Roll: {roll:.3f})")
+                            elif roll < 0.95: # +5%
+                                reward_type = 7 # premiumFeed
+                                reward_amount = 500
+                                user_save['premium_feed'] = user_save.get('premium_feed', 0) + reward_amount
+                                self.log_message(f"🎡🌾 [ALTIN ÇARKI] 500 Altın Yem Kazanıldı! (Roll: {roll:.3f})")
+                            elif roll < 0.98: # +3%
+                                reward_type = 11 # jobEnergy
                                 reward_amount = 1000
-                                self.log_message(f"🎡 [Çark Çevrildi] 1.000 Para kazanıldı (Roll: {roll:.3f})")
-                            user_save['gold'] = user_save.get('gold', 20) + won_gold
-                            user_save['money'] = user_save.get('money', 2500) + won_money
+                                user_save['job_energy'] = user_save.get('job_energy', 1500) + reward_amount
+                                self.log_message(f"🎡⚡ [ALTIN ÇARKI] 1.000 İş Enerjisi Kazanıldı! (Roll: {roll:.3f})")
+                            else: # +2%
+                                reward_type = 8 # magicDust
+                                reward_amount = 250
+                                user_save['magic_dust'] = user_save.get('magic_dust', 0) + reward_amount
+                                self.log_message(f"🎡✨ [ALTIN ÇARKI] 250 Sihirli Toz Kazanıldı! (Roll: {roll:.3f})")
                         else:
                             if user_save.get('money_spin_tickets', 0) > 0:
                                 user_save['money_spin_tickets'] -= 1
-                            if roll < 0.60:
-                                won_tickets = 1
+                            # Money wheel:
+                            # 30% Gold Ticket (1) [slot 7]
+                            # 25% Money Ticket (1) [slot 3]
+                            # 15% Job Energy (250) [slot 1]
+                            # 6% Special Seed (Wheat 1010, 50) [slot 6]
+                            # 6% Special Seed (Corn 1011, 100) [slot 5]
+                            # 6% Special Seed (Carrot 1012, 75) [slot 4]
+                            # 6% Special Seed (Cucumber 1013, 25) [slot 2]
+                            # 6% Special Seed (Strawberry 1014, 50) [slot 0]
+                            if roll < 0.30:
                                 reward_type = 12 # spinTickets
                                 reward_amount = 1
-                                user_save['spin_tickets'] = user_save.get('spin_tickets', 0) + won_tickets
-                                self.log_message(f"🎡🔥 [60% ŞANS TUTTU!] 1 ALTIN ÇARK BİLETİ KAZANILDI! (Roll: {roll:.3f})")
-                            else:
-                                won_money = 500
-                                reward_type = 0 # money
-                                reward_amount = 500
-                                user_save['money'] = user_save.get('money', 2500) + won_money
-                                self.log_message(f"🎡 [Paralı Çark] 500 Para kazanıldı (Roll: {roll:.3f})")
+                                user_save['spin_tickets'] = user_save.get('spin_tickets', 0) + reward_amount
+                                self.log_message(f"🎡🎟️🔥 [PARALI ÇARK] 1 ALTIN ÇARK BİLETİ KAZANILDI! (Roll: {roll:.3f})")
+                            elif roll < 0.55: # +25%
+                                reward_type = 16 # moneySpinTickets
+                                reward_amount = 1
+                                user_save['money_spin_tickets'] = user_save.get('money_spin_tickets', 0) + reward_amount
+                                self.log_message(f"🎡🎫 [PARALI ÇARK] 1 Paralı Çark Bileti Kazanıldı! (Roll: {roll:.3f})")
+                            elif roll < 0.70: # +15%
+                                reward_type = 11 # jobEnergy
+                                reward_amount = 250
+                                user_save['job_energy'] = user_save.get('job_energy', 1500) + reward_amount
+                                self.log_message(f"🎡⚡ [PARALI ÇARK] 250 İş Enerjisi Kazanıldı! (Roll: {roll:.3f})")
+                            elif roll < 0.76: # +6%
+                                reward_type = 17
+                                reward_data = 1010
+                                reward_amount = 50
+                                self.log_message(f"🎡🌾 [PARALI ÇARK] 50 Buğday Tohumu Kazanıldı! (Roll: {roll:.3f})")
+                            elif roll < 0.82: # +6%
+                                reward_type = 17
+                                reward_data = 1011
+                                reward_amount = 100
+                                self.log_message(f"🎡🌽 [PARALI ÇARK] 100 Mısır Tohumu Kazanıldı! (Roll: {roll:.3f})")
+                            elif roll < 0.88: # +6%
+                                reward_type = 17
+                                reward_data = 1012
+                                reward_amount = 75
+                                self.log_message(f"🎡🥕 [PARALI ÇARK] 75 Havuç Tohumu Kazanıldı! (Roll: {roll:.3f})")
+                            elif roll < 0.94: # +6%
+                                reward_type = 17
+                                reward_data = 1013
+                                reward_amount = 25
+                                self.log_message(f"🎡🥒 [PARALI ÇARK] 25 Salatalık Tohumu Kazanıldı! (Roll: {roll:.3f})")
+                            else: # +6%
+                                reward_type = 17
+                                reward_data = 1014
+                                reward_amount = 50
+                                self.log_message(f"🎡🍓 [PARALI ÇARK] 50 Çilek Tohumu Kazanıldı! (Roll: {roll:.3f})")
 
                         save_user_save(user_save, username)
 
@@ -1556,7 +1730,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                     existing_tile['id'], ident_bytes, row, col,
                                     crop_id=existing_tile.get('crop_id', 0), field_state=existing_tile.get('field_state', 1),
                                     object_id=existing_tile.get('object_id', 1), object_type=existing_tile.get('object_type', 0),
-                                    finish_time=existing_tile.get('finish_time', 0), size_row=existing_tile.get('size_row', 1), size_col=existing_tile.get('size_col', 1)
+                                    finish_time=existing_tile.get('finish_time', 0), size_row=existing_tile.get('size_row', 1), size_col=existing_tile.get('size_col', 1),
+                                    fertilizer_state=existing_tile.get('fertilizer_state', 0), has_magic_dust=existing_tile.get('has_magic_dust', False)
                                 )
                                 existing_tile['object_id'] = obj_id
                                 existing_tile['object_type'] = obj_type
@@ -1564,6 +1739,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 existing_tile['size_col'] = size_col
                                 existing_tile['field_state'] = field_st
                                 existing_tile['finish_time'] = finish_time
+                                existing_tile['fertilizer_state'] = 0
+                                existing_tile['has_magic_dust'] = False
                                 tile_id = existing_tile['id']
                             else:
                                 tile_id = 1000000 + len(user_save.get('farm_tiles', [])) + 1
@@ -1572,7 +1749,9 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                     "crop_id": 0, "field_state": field_st,
                                     "object_id": obj_id, "object_type": obj_type,
                                     "size_row": size_row, "size_col": size_col,
-                                    "finish_time": finish_time
+                                    "finish_time": finish_time,
+                                    "fertilizer_state": 0,
+                                    "has_magic_dust": False
                                 }
                                 user_save['farm_tiles'].append(new_tile)
 
@@ -1581,7 +1760,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 tile_id, ident_bytes, row, col,
                                 crop_id=0, field_state=field_st,
                                 object_id=obj_id, object_type=obj_type,
-                                finish_time=finish_time, size_row=size_row, size_col=size_col
+                                finish_time=finish_time, size_row=size_row, size_col=size_col,
+                                fertilizer_state=0, has_magic_dust=False
                             )
                             new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
                             self.log_message(f"🏗️ Obje Satın Alındı: ({row}, {col}), Obje {obj_id} (Tip {obj_type}) (-{cost_money} Para, -{cost_gold} Altın)")
@@ -1604,7 +1784,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                     tile['id'], ident_bytes, row, col,
                                     crop_id=tile.get('crop_id', 0), field_state=tile.get('field_state', 1),
                                     object_id=tile.get('object_id', 1), object_type=tile.get('object_type', 0),
-                                    finish_time=tile.get('finish_time', 0), size_row=tile.get('size_row', 1), size_col=tile.get('size_col', 1)
+                                    finish_time=tile.get('finish_time', 0), size_row=tile.get('size_row', 1), size_col=tile.get('size_col', 1),
+                                    fertilizer_state=tile.get('fertilizer_state', 0), has_magic_dust=tile.get('has_magic_dust', False)
                                 )
                                 user_save['farm_tiles'].remove(tile)
                                 save_user_save(user_save, username)
@@ -1714,17 +1895,17 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         safe_send(pack_ws_frame(tag6_pkt))
                         continue
 
-                    # 🎟️ BUY PASS XP REDUCER
+                    # 🎟️ BUY PASS XP REDUCER (1 Pass Level = 10 Gold = 100 Pass XP)
                     if rname == 'buy_pass_xp':
-                        tier = args[0] if len(args) > 0 else 0
+                        levels = args[0] if len(args) > 0 else 1
                         old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
                         old_res = make_resources_row(ident_bytes, user_save=user_save)
-                        cost_g = 10 * (tier + 1)
-                        gain_xp = 500 * (tier + 1)
+                        cost_g = levels * 10
+                        gain_xp = levels * 100
                         if user_save.get('gold', 0) >= cost_g:
                             user_save['gold'] -= cost_g
                             user_save['pass_xp'] = user_save.get('pass_xp', 0) + gain_xp
-                            self.log_message(f"🎟️ Sezon Bileti XP Alındı (+{gain_xp} XP, -{cost_g} Altın)")
+                            self.log_message(f"🎟️ Sezon Bileti {levels} Seviye Alındı (+{gain_xp} Pass XP, -{cost_g} Altın)")
                         save_user_save(user_save, username)
                         new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
                         new_res = make_resources_row(ident_bytes, user_save=user_save)
@@ -1747,7 +1928,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                     tile['id'], ident_bytes, row, col,
                                     crop_id=tile.get('crop_id', 0), field_state=tile.get('field_state', 1),
                                     object_id=tile.get('object_id', 1), object_type=tile.get('object_type', 0),
-                                    finish_time=tile.get('finish_time', 0), size_row=tile.get('size_row', 1), size_col=tile.get('size_col', 1)
+                                    finish_time=tile.get('finish_time', 0), size_row=tile.get('size_row', 1), size_col=tile.get('size_col', 1),
+                                    fertilizer_state=tile.get('fertilizer_state', 0), has_magic_dust=tile.get('has_magic_dust', False)
                                 )
                                 sell_money = 10
                                 if tile.get('object_id') in TREES_BY_ID:
@@ -2059,7 +2241,9 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             object_type=target_tile.get('object_type', 0),
                             finish_time=target_tile.get('finish_time', 0),
                             size_row=target_tile.get('size_row', 1),
-                            size_col=target_tile.get('size_col', 1)
+                            size_col=target_tile.get('size_col', 1),
+                            fertilizer_state=target_tile.get('fertilizer_state', 0),
+                            has_magic_dust=target_tile.get('has_magic_dust', False)
                         )
                         old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
                         old_res = make_resources_row(ident_bytes, user_save=user_save)
@@ -2075,12 +2259,14 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         estimated_arrival_at = now_ms + travel_ms
 
                         q_updates = []
+                        ach_updates = []
                         res_changed = False
 
                         if act_type == 0: # plow
                             target_tile['field_state'] = 1
                             target_tile['crop_id'] = 0
                             target_tile['finish_time'] = 0
+                            target_tile['fertilizer_state'] = 0
                             self.log_message(f"🚜 Tarla sürüldü: ({r},{c})")
                         elif act_type == 1: # sow
                             target_tile['field_state'] = 2
@@ -2102,7 +2288,10 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 h_xp = tree_cfg.get('harvest_xp', 25)
                                 grow_min = tree_cfg.get('grow_time_minutes', 60)
                                 target_tile['finish_time'] = now_ms + (grow_min * 60 * 1000)
+                                target_tile['fertilizer_state'] = 0
                                 self.log_message(f"🌳 Ağaç hasat edildi: ({r},{c}) (+{h_xp} XP, +{h_money} Para, Sonraki hasat: {grow_min} dk)")
+                                upd_t = update_user_achievement(user_save, ident_bytes, 10, 1)
+                                if upd_t: ach_updates.append(upd_t)
                             elif obj_type == 2: # Animal
                                 animal_cfg = ANIMALS_BY_ID.get(target_tile.get('object_id', 2000), {})
                                 h_money = animal_cfg.get('harvest_money', 80)
@@ -2110,6 +2299,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 grow_min = animal_cfg.get('grow_time_minutes', 30)
                                 target_tile['finish_time'] = now_ms + (grow_min * 60 * 1000)
                                 self.log_message(f"🐔 Hayvan hasat edildi: ({r},{c}) (+{h_xp} XP, +{h_money} Para, Sonraki hasat: {grow_min} dk)")
+                                upd_a = update_user_achievement(user_save, ident_bytes, 11, 1)
+                                if upd_a: ach_updates.append(upd_a)
                             else: # Field crop
                                 crop_id = target_tile.get('crop_id', crop)
                                 crop_cfg = CROPS_BY_ID.get(crop_id, {})
@@ -2118,7 +2309,26 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 target_tile['field_state'] = 0
                                 target_tile['crop_id'] = 0
                                 target_tile['finish_time'] = 0
+                                target_tile['fertilizer_state'] = 0
                                 self.log_message(f"🌾 Hasat yapıldı: Tarla ({r},{c}) (+{h_xp} XP, +{h_money} Para)")
+                                upd_s = update_user_achievement(user_save, ident_bytes, 5, 1)
+                                if upd_s: ach_updates.append(upd_s)
+                                cat = crop_cfg.get('category', '').lower()
+                                if 'grain' in cat or crop_id in (1010, 1017, 1019):
+                                    upd_c = update_user_achievement(user_save, ident_bytes, 8, 1)
+                                    if upd_c: ach_updates.append(upd_c)
+                                elif 'fruit' in cat or crop_id in (1014, 1015):
+                                    upd_c = update_user_achievement(user_save, ident_bytes, 6, 1)
+                                    if upd_c: ach_updates.append(upd_c)
+                                elif 'veg' in cat or crop_id in (1012, 1013, 1016, 1020):
+                                    upd_c = update_user_achievement(user_save, ident_bytes, 7, 1)
+                                    if upd_c: ach_updates.append(upd_c)
+                                else:
+                                    upd_c = update_user_achievement(user_save, ident_bytes, 9, 1)
+                                    if upd_c: ach_updates.append(upd_c)
+
+                            upd_m = update_user_achievement(user_save, ident_bytes, 0, h_money)
+                            if upd_m: ach_updates.append(upd_m)
 
                             user_save['xp'] = user_save.get('xp', 0) + h_xp
                             user_save['money'] = user_save.get('money', 2500) + h_money
@@ -2152,18 +2362,23 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                         self.log_message(f"📜 [GÖREV İLERLEMESİ] Görev #{q['id']}: {q['progress']}/{q['goal']}")
 
                         elif act_type in (3, 6): # fertilize (field or tree)
-                            res_changed = True
-                            target_tile['fertilizer_state'] = fert
-                            cur_finish = target_tile.get('finish_time', now_ms)
-                            rem_ms = max(0, cur_finish - now_ms)
-                            reduction = int(rem_ms * 0.5) if fert == 2 else int(rem_ms * 0.1)
-                            target_tile['finish_time'] = max(now_ms, cur_finish - reduction)
-                            if fert == 2:
-                                user_save['premium_fertilizer'] = max(0, user_save.get('premium_fertilizer', 0) - 1)
-                                self.log_message(f"🧪 Altın Gübre uygulandı: ({r},{c}) (-%50 süre)")
+                            if target_tile.get('fertilizer_state', 0) > 0:
+                                self.log_message(f"⚠️ Tarla ({r},{c}) zaten gübreli, tekrar uygulanamaz!")
                             else:
-                                user_save['fertilizer'] = max(0, user_save.get('fertilizer', 0) - 1)
-                                self.log_message(f"🧪 Gübre uygulandı: ({r},{c}) (-%10 süre)")
+                                res_changed = True
+                                target_tile['fertilizer_state'] = fert
+                                cur_finish = target_tile.get('finish_time', now_ms)
+                                rem_ms = max(0, cur_finish - now_ms)
+                                reduction = int(rem_ms * 0.5) if fert == 2 else int(rem_ms * 0.1)
+                                target_tile['finish_time'] = max(now_ms, cur_finish - reduction)
+                                if fert == 2:
+                                    user_save['premium_fertilizer'] = max(0, user_save.get('premium_fertilizer', 0) - 1)
+                                    self.log_message(f"🧪 Altın Gübre uygulandı: ({r},{c}) (-%50 süre)")
+                                else:
+                                    user_save['fertilizer'] = max(0, user_save.get('fertilizer', 0) - 1)
+                                    self.log_message(f"🧪 Gübre uygulandı: ({r},{c}) (-%10 süre)")
+                                upd_f = update_user_achievement(user_save, ident_bytes, 20, 1)
+                                if upd_f: ach_updates.append(upd_f)
                         elif act_type == 8: # feed animal
                             res_changed = True
                             cur_finish = target_tile.get('finish_time', now_ms)
@@ -2176,6 +2391,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             else:
                                 user_save['feed'] = max(0, user_save.get('feed', 0) - 1)
                                 self.log_message(f"🌾 Yem verildi: ({r},{c}) (-%10 süre)")
+                            upd_fd = update_user_achievement(user_save, ident_bytes, 11, 1)
+                            if upd_fd: ach_updates.append(upd_fd)
 
                         save_user_save(user_save, username)
                         new_tile_bytes = make_starter_tile(
@@ -2186,7 +2403,9 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             object_type=target_tile.get('object_type', 0),
                             finish_time=target_tile.get('finish_time', 0),
                             size_row=target_tile.get('size_row', 1),
-                            size_col=target_tile.get('size_col', 1)
+                            size_col=target_tile.get('size_col', 1),
+                            fertilizer_state=target_tile.get('fertilizer_state', 0),
+                            has_magic_dust=target_tile.get('has_magic_dust', False)
                         )
                         new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
                         new_res = make_resources_row(ident_bytes, user_save=user_save)
@@ -2200,6 +2419,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             tbl_updates.append((b'my_resources', 147, new_res, old_res))
                         if q_updates:
                             tbl_updates.extend(q_updates)
+                        if ach_updates:
+                            tbl_updates.extend(ach_updates)
                         tag6_pkt = build_tag6(req_id, tbl_updates)
                         safe_send(pack_ws_frame(tag6_pkt))
                         continue
@@ -2653,13 +2874,13 @@ def main():
     
     url = f"http://localhost:{port}/game/"
     print("=" * 65)
-    print(" 🌾 Farmer Reborn - Özel Sunucu (%100 Vanilla + %60 Çark Güçlendirmesi)")
+    print(" 🌾 Farmer Reborn - Özel Sunucu (%100 Vanilla + Gerçekçi & Kazançlı Çark)")
     print("=" * 65)
     print(f" Sunucu adresi: {url}")
     print(" Standalone Private Server (Çiftlik & Çark yerel kontrol altında)")
-    print(" %100 Vanilla Başlangıç: Seviye 1, 2.500 Para, 20 Altın, 6 Tarla")
-    print(" Çarkıfelek Güçlendirmesi: Altın Çarkında 50 Altın Şansı: %60.0!")
-    print("                          Paralı Çarkta Altın Bilet Şansı: %60.0!")
+    print(" %100 Vanilla Başlangıç: Seviye 1, 2.500 Para, 20 Altın, 18 Tarla/Obje")
+    print(" Çarkıfelek Oranları: Altın Çark (Altın > Altın Bilet > Para > XP)")
+    print("                      Paralı Çark (Altın Bilet > Paralı Bilet > XP > Tohum)")
     print(" Çıkmak için: Ctrl+C")
     print("=" * 65)
 
