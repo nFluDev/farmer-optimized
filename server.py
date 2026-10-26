@@ -229,8 +229,8 @@ def load_user_save(username=None):
         "xp": 0,
         "level": 1,
         "farm_size": 32,
-        "spin_tickets": 1,
-        "money_spin_tickets": 1,
+        "spin_tickets": 0,
+        "money_spin_tickets": 0,
         "fuel": 1000,
         "refresher": 0,
         "fertilizer": 0,
@@ -406,7 +406,7 @@ def make_heartbeat_packet():
     pkt.extend(struct.pack('<Q', now_micros - 1000000))
     return bytes(pkt)
 
-def make_resources_row(ident_bytes, spin_tickets=1, money_spin_tickets=1, pass_xp=0, user_save=None):
+def make_resources_row(ident_bytes, spin_tickets=0, money_spin_tickets=0, pass_xp=0, user_save=None):
     res_path = os.path.join(OFFLINE_DIR, "resources_template_row.bin")
     if os.path.exists(res_path):
         with open(res_path, 'rb') as f:
@@ -425,9 +425,9 @@ def make_resources_row(ident_bytes, spin_tickets=1, money_spin_tickets=1, pass_x
         struct.pack_into('<i', res, 60, int(user_save.get('job_energy', 1500)))
         struct.pack_into('<i', res, 64, int(user_save.get('wf_trees', 0)))
         struct.pack_into('<i', res, 68, int(user_save.get('wf_animals', 0)))
-        struct.pack_into('<i', res, 72, int(user_save.get('spin_tickets', 1)))
+        struct.pack_into('<i', res, 72, int(user_save.get('spin_tickets', 0)))
         struct.pack_into('<i', res, 76, int(user_save.get('pass_xp', 0)))
-        struct.pack_into('<i', res, 131, int(user_save.get('money_spin_tickets', 1)))
+        struct.pack_into('<i', res, 131, int(user_save.get('money_spin_tickets', 0)))
     else:
         struct.pack_into('<i', res, 72, int(spin_tickets))
         struct.pack_into('<i', res, 76, int(pass_xp))
@@ -1569,7 +1569,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
                         old_res = make_resources_row(ident_bytes, user_save=user_save)
 
-                        user_save['spin_tickets'] = user_save.get('spin_tickets', 1) + 1
+                        user_save['spin_tickets'] = user_save.get('spin_tickets', 0) + 1
                         user_save['money'] = user_save.get('money', 2500) + 100
                         save_user_save(user_save, username)
 
@@ -2367,7 +2367,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         quest = next((q for q in user_save.get('quests', []) if q['id'] == q_id), None)
                         if quest:
                             old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
-                            old_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 1), user_save.get('money_spin_tickets', 1), user_save.get('pass_xp', 0))
+                            old_res = make_resources_row(ident_bytes, user_save=user_save)
                             old_quest_bytes = make_quest_slot_row(
                                 quest['id'], ident_bytes, quest['slot'], quest['quest_template_id'],
                                 quest['progress'], quest['goal'], quest['rarity'], quest['reward_type'],
@@ -2389,14 +2389,14 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 user_save['xp'] = user_save.get('xp', 0) + amt
                                 self.log_message(f"🎉 [GÖREV TAMAMLANDI] +{amt} XP ve +{pass_gain} Sezon Bileti XP!")
                             elif rw_tag == 12: # spinTickets
-                                user_save['spin_tickets'] = user_save.get('spin_tickets', 1) + amt
+                                user_save['spin_tickets'] = user_save.get('spin_tickets', 0) + amt
                                 self.log_message(f"🎉 [GÖREV TAMAMLANDI] +{amt} Çark Bileti ve +{pass_gain} Sezon Bileti XP!")
 
                             user_save['quests'].remove(quest)
                             save_user_save(user_save, username)
 
                             new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
-                            new_res = make_resources_row(ident_bytes, user_save.get('spin_tickets', 1), user_save.get('money_spin_tickets', 1), user_save.get('pass_xp', 0))
+                            new_res = make_resources_row(ident_bytes, user_save=user_save)
 
                             tag6_pkt = build_tag6(req_id, [
                                 (b'my_quests', 79, b'', old_quest_bytes),
