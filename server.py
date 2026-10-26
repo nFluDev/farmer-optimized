@@ -175,11 +175,11 @@ def load_user_save(username=None):
         for t in data["farm_tiles"]:
             max_c = max(max_c, t.get('r', 0), t.get('c', 0))
         cur_size = data.get("farm_size", 32)
-        if max_c >= 48 and cur_size < 56:
+        if max_c > 48 and cur_size < 56:
             cur_size = 56
-        elif max_c >= 40 and cur_size < 48:
+        elif max_c > 40 and cur_size < 48:
             cur_size = 48
-        elif max_c >= 28 and cur_size < 40:
+        elif max_c > 32 and cur_size < 40:
             cur_size = 40
         data["farm_size"] = max(32, cur_size)
 
@@ -257,7 +257,7 @@ def save_user_save(save_data, username=None):
         sys.stdout.write(f"❌ [SAVE ERROR] {e}\n")
         return False
 
-def make_starter_tile(tile_id, owner_id_hex, r, c, crop_id=0, field_state=1, object_id=1, object_type=0, finish_time=0, size_row=1, size_col=1, fertilizer_state=0, has_magic_dust=False):
+def make_starter_tile(tile_id, owner_id_hex, r, c, crop_id=0, field_state=1, object_id=1, object_type=0, finish_time=0, size_row=1, size_col=1, fertilizer_state=0, has_magic_dust=False, rotation=0):
     if isinstance(owner_id_hex, (bytes, bytearray)) and len(owner_id_hex) == 32:
         id_bytes = bytes(owner_id_hex)
     else:
@@ -270,7 +270,7 @@ def make_starter_tile(tile_id, owner_id_hex, r, c, crop_id=0, field_state=1, obj
     b.extend(struct.pack('<H', c))                 # 3: col (2)
     b.extend(struct.pack('<H', object_id))         # 4: object_id (2)
     b.extend(struct.pack('<B', object_type))       # 5: object_type (1)
-    b.extend(struct.pack('<B', 0))                 # 6: rotation (1)
+    b.extend(struct.pack('<B', int(rotation) & 0xFF)) # 6: rotation (1)
     b.extend(struct.pack('<Q', finish_time))       # 7: finish_time (8)
     b.extend(struct.pack('<B', int(fertilizer_state))) # 8: fertilizer_state (1)
     b.extend(struct.pack('<H', crop_id))           # 9: crop_id (2)
@@ -550,7 +550,7 @@ def make_player_full_row(ident_bytes, user_save, farm_size=None):
         online=True,
         rank=user_save.get('rank', 3),
         farm_size=farm_size,
-        background_id=user_save.get('background_id', 1)
+        background_id=user_save.get('background_id', 0)
     )
 
 def build_tag4(tables):
@@ -640,7 +640,8 @@ def build_tag6(req_id, tables=None):
         pkt.extend(struct.pack('<I', len(tbl_list)))
         for tname, row_len, insert_data, delete_data in tbl_list:
             pkt.extend(struct.pack('<I', len(tname)) + tname)
-            pkt.extend(struct.pack('<I', 1)) # rows.length = 1
+            num_rows = max(len(insert_data) // row_len if row_len else 0, len(delete_data) // row_len if row_len else 0, 1) if (insert_data or delete_data) else 0
+            pkt.extend(struct.pack('<I', num_rows)) # rows.length
             pkt.append(0x00) # TableUpdateRows::PersistentTable
             # inserts:
             pkt.append(0x00) # RowSizeHint::FixedSize
@@ -656,7 +657,7 @@ def build_tag6(req_id, tables=None):
 
     return bytes(pkt)
 
-def get_user_template(username, money=2500, gold=20, xp=0, level=1, farm_size=32):
+def get_user_template(username, money=2500, gold=20, xp=0, level=1, farm_size=32, background_id=0):
     tmpl_path = os.path.join(OFFLINE_DIR, "official_world_template_modded.bin")
     if not os.path.exists(tmpl_path):
         tmpl_path = os.path.join(OFFLINE_DIR, "official_world_template.bin")
@@ -674,7 +675,7 @@ def get_user_template(username, money=2500, gold=20, xp=0, level=1, farm_size=32
         dec[pos+35] = 1 # online
         dec[pos+36] = 0 # rank
         dec[pos+37] = int(farm_size) & 0xFF # farmSize: u8 (32)
-        dec[pos+38] = 0 # backgroundId: u8 (0)
+        dec[pos+38] = int(background_id) & 0xFF # backgroundId: u8
     return bytearray([0x01]) + brotli.compress(bytes(dec), quality=6)
 
 def pack_ws_frame(payload, opcode=2):
@@ -1427,7 +1428,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         gold=user_save.get('gold', 20),
                         xp=user_save.get('xp', 0),
                         level=user_save.get('level', 1),
-                        farm_size=user_save.get('farm_size', 32)
+                        farm_size=user_save.get('farm_size', 32),
+                        background_id=user_save.get('background_id', 0)
                     )
                     send_fragmented_ws(sock, template, chunk_size=4096, lock=ws_lock)
                     # Initialize player wallet, spin ticket resources and active quests
@@ -1437,6 +1439,14 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         (b'my_resources', 147, init_res, b''),
                         (b'player_wallet', 56, init_wallet, b'')
                     ]
+                    # Send owned backgrounds
+                    bg_bytes = bytearray()
+                    for bg_id in user_save.get('owned_backgrounds', [0, 1]):
+                        bg_bytes.extend(struct.pack('<Q', int(bg_id) + 1))
+                        bg_bytes.extend(ident_bytes)
+                        bg_bytes.append(int(bg_id) & 0xFF)
+                    if bg_bytes:
+                        tag4_tables.append((b'my_backgrounds', 41, bytes(bg_bytes), b''))
                     # Send progressed achievements if any
                     user_achs = user_save.get('achievements') or {}
                     ach_updates = []
@@ -1493,7 +1503,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             size_row=t.get('size_row', 1),
                             size_col=t.get('size_col', 1),
                             fertilizer_state=t.get('fertilizer_state', 0),
-                            has_magic_dust=t.get('has_magic_dust', False)
+                            has_magic_dust=t.get('has_magic_dust', False),
+                            rotation=t.get('rotation', 0)
                         )
                         for t in user_save.get('farm_tiles', [])
                     ]
@@ -1815,10 +1826,12 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                     crop_id=existing_tile.get('crop_id', 0), field_state=existing_tile.get('field_state', 1),
                                     object_id=existing_tile.get('object_id', 1), object_type=existing_tile.get('object_type', 0),
                                     finish_time=existing_tile.get('finish_time', 0), size_row=existing_tile.get('size_row', 1), size_col=existing_tile.get('size_col', 1),
-                                    fertilizer_state=existing_tile.get('fertilizer_state', 0), has_magic_dust=existing_tile.get('has_magic_dust', False)
+                                    fertilizer_state=existing_tile.get('fertilizer_state', 0), has_magic_dust=existing_tile.get('has_magic_dust', False),
+                                    rotation=existing_tile.get('rotation', 0)
                                 )
                                 existing_tile['object_id'] = obj_id
                                 existing_tile['object_type'] = obj_type
+                                existing_tile['rotation'] = rot % 2
                                 existing_tile['size_row'] = size_row
                                 existing_tile['size_col'] = size_col
                                 existing_tile['field_state'] = field_st
@@ -1827,11 +1840,14 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 existing_tile['has_magic_dust'] = False
                                 tile_id = existing_tile['id']
                             else:
-                                tile_id = 1000000 + len(user_save.get('farm_tiles', [])) + 1
+                                max_id = max([t.get('id', 1000000) for t in user_save.get('farm_tiles', [])], default=1000000)
+                                tile_id = max(max_id, user_save.get('last_tile_id', 1000000)) + 1
+                                user_save['last_tile_id'] = tile_id
                                 new_tile = {
                                     "id": tile_id, "r": row, "c": col,
                                     "crop_id": 0, "field_state": field_st,
                                     "object_id": obj_id, "object_type": obj_type,
+                                    "rotation": rot % 2,
                                     "size_row": size_row, "size_col": size_col,
                                     "finish_time": finish_time,
                                     "fertilizer_state": 0,
@@ -1845,7 +1861,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 crop_id=0, field_state=field_st,
                                 object_id=obj_id, object_type=obj_type,
                                 finish_time=finish_time, size_row=size_row, size_col=size_col,
-                                fertilizer_state=0, has_magic_dust=False
+                                fertilizer_state=0, has_magic_dust=False, rotation=rot % 2
                             )
                             new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
                             self.log_message(f"🏗️ Obje Satın Alındı: ({row}, {col}), Obje {obj_id} (Tip {obj_type}) (-{cost_money} Para, -{cost_gold} Altın)")
@@ -1869,7 +1885,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                     crop_id=tile.get('crop_id', 0), field_state=tile.get('field_state', 1),
                                     object_id=tile.get('object_id', 1), object_type=tile.get('object_type', 0),
                                     finish_time=tile.get('finish_time', 0), size_row=tile.get('size_row', 1), size_col=tile.get('size_col', 1),
-                                    fertilizer_state=tile.get('fertilizer_state', 0), has_magic_dust=tile.get('has_magic_dust', False)
+                                    fertilizer_state=tile.get('fertilizer_state', 0), has_magic_dust=tile.get('has_magic_dust', False),
+                                    rotation=tile.get('rotation', 0)
                                 )
                                 user_save['farm_tiles'].remove(tile)
                                 save_user_save(user_save, username)
@@ -2013,7 +2030,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                     crop_id=tile.get('crop_id', 0), field_state=tile.get('field_state', 1),
                                     object_id=tile.get('object_id', 1), object_type=tile.get('object_type', 0),
                                     finish_time=tile.get('finish_time', 0), size_row=tile.get('size_row', 1), size_col=tile.get('size_col', 1),
-                                    fertilizer_state=tile.get('fertilizer_state', 0), has_magic_dust=tile.get('has_magic_dust', False)
+                                    fertilizer_state=tile.get('fertilizer_state', 0), has_magic_dust=tile.get('has_magic_dust', False),
+                                    rotation=tile.get('rotation', 0)
                                 )
                                 sell_money = 10
                                 if tile.get('object_id') in TREES_BY_ID:
@@ -2041,22 +2059,29 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             from_c = int.from_bytes(args[2:4], 'little')
                             to_r = int.from_bytes(args[4:6], 'little')
                             to_c = int.from_bytes(args[6:8], 'little')
+                            new_rot = (args[8] % 2) if (rname == 'move_and_rotate_object' and len(args) >= 9) else None
                             tile = next((t for t in user_save.get('farm_tiles', []) if t['r'] == from_r and t['c'] == from_c), None)
                             if tile:
                                 old_tile_bytes = make_starter_tile(
                                     tile['id'], ident_bytes, from_r, from_c,
                                     crop_id=tile.get('crop_id', 0), field_state=tile.get('field_state', 1),
                                     object_id=tile.get('object_id', 1), object_type=tile.get('object_type', 0),
-                                    finish_time=tile.get('finish_time', 0), size_row=tile.get('size_row', 1), size_col=tile.get('size_col', 1)
+                                    finish_time=tile.get('finish_time', 0), size_row=tile.get('size_row', 1), size_col=tile.get('size_col', 1),
+                                    fertilizer_state=tile.get('fertilizer_state', 0), has_magic_dust=tile.get('has_magic_dust', False),
+                                    rotation=tile.get('rotation', 0)
                                 )
                                 tile['r'] = to_r
                                 tile['c'] = to_c
+                                if new_rot is not None:
+                                    tile['rotation'] = new_rot
                                 save_user_save(user_save, username)
                                 new_tile_bytes = make_starter_tile(
                                     tile['id'], ident_bytes, to_r, to_c,
                                     crop_id=tile.get('crop_id', 0), field_state=tile.get('field_state', 1),
                                     object_id=tile.get('object_id', 1), object_type=tile.get('object_type', 0),
-                                    finish_time=tile.get('finish_time', 0), size_row=tile.get('size_row', 1), size_col=tile.get('size_col', 1)
+                                    finish_time=tile.get('finish_time', 0), size_row=tile.get('size_row', 1), size_col=tile.get('size_col', 1),
+                                    fertilizer_state=tile.get('fertilizer_state', 0), has_magic_dust=tile.get('has_magic_dust', False),
+                                    rotation=tile.get('rotation', 0)
                                 )
                                 self.log_message(f"🚚 Obje Taşındı: ({from_r}, {from_c}) -> ({to_r}, {to_c})")
                                 tag6_pkt = build_tag6(req_id, [
@@ -2064,6 +2089,147 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 ])
                                 safe_send(pack_ws_frame(tag6_pkt))
                                 continue
+
+                    # 🔄 ROTATE OBJECT REDUCER
+                    if rname == 'rotate_object':
+                        if len(args) >= 4:
+                            r = int.from_bytes(args[0:2], 'little')
+                            c = int.from_bytes(args[2:4], 'little')
+                            tile = next((t for t in user_save.get('farm_tiles', []) if t['r'] == r and t['c'] == c), None)
+                            if tile:
+                                old_tb = make_starter_tile(
+                                    tile['id'], ident_bytes, r, c,
+                                    crop_id=tile.get('crop_id', 0), field_state=tile.get('field_state', 1),
+                                    object_id=tile.get('object_id', 1), object_type=tile.get('object_type', 0),
+                                    finish_time=tile.get('finish_time', 0), size_row=tile.get('size_row', 1), size_col=tile.get('size_col', 1),
+                                    fertilizer_state=tile.get('fertilizer_state', 0), has_magic_dust=tile.get('has_magic_dust', False),
+                                    rotation=tile.get('rotation', 0)
+                                )
+                                tile['rotation'] = (tile.get('rotation', 0) + 1) % 2
+                                save_user_save(user_save, username)
+                                new_tb = make_starter_tile(
+                                    tile['id'], ident_bytes, r, c,
+                                    crop_id=tile.get('crop_id', 0), field_state=tile.get('field_state', 1),
+                                    object_id=tile.get('object_id', 1), object_type=tile.get('object_type', 0),
+                                    finish_time=tile.get('finish_time', 0), size_row=tile.get('size_row', 1), size_col=tile.get('size_col', 1),
+                                    fertilizer_state=tile.get('fertilizer_state', 0), has_magic_dust=tile.get('has_magic_dust', False),
+                                    rotation=tile.get('rotation', 0)
+                                )
+                                tag6_pkt = build_tag6(req_id, [
+                                    (b'farm_tile', 68, new_tb, old_tb)
+                                ])
+                                safe_send(pack_ws_frame(tag6_pkt))
+                                continue
+
+                    # 🛠️ COMPLETE REBUILD REDUCER (Çiftlik Düzenleme Modu Tamamlandı)
+                    if rname == 'complete_rebuild':
+                        def _read_u32_array(buf, off):
+                            if off + 4 > len(buf):
+                                return [], off
+                            cnt = int.from_bytes(buf[off:off+4], 'little')
+                            off += 4
+                            arr = []
+                            for _ in range(cnt):
+                                if off + 4 <= len(buf):
+                                    arr.append(int.from_bytes(buf[off:off+4], 'little'))
+                                    off += 4
+                            return arr, off
+
+                        old_x, off = _read_u32_array(args, 0)
+                        old_y, off = _read_u32_array(args, off)
+                        new_x, off = _read_u32_array(args, off)
+                        new_y, off = _read_u32_array(args, off)
+                        rots, off = _read_u32_array(args, off)
+
+                        count = len(old_x)
+                        if count > 0 and len(old_y) == count and len(new_x) == count and len(new_y) == count and len(rots) == count:
+                            moved_inserts = bytearray()
+                            moved_deletes = bytearray()
+                            tiles_map = {(t['r'], t['c']): t for t in user_save.get('farm_tiles', [])}
+                            for i in range(count):
+                                src_coord = (old_x[i], old_y[i])
+                                tile = tiles_map.get(src_coord)
+                                if tile:
+                                    old_tb = make_starter_tile(
+                                        tile['id'], ident_bytes, tile['r'], tile['c'],
+                                        crop_id=tile.get('crop_id', 0), field_state=tile.get('field_state', 1),
+                                        object_id=tile.get('object_id', 1), object_type=tile.get('object_type', 0),
+                                        finish_time=tile.get('finish_time', 0), size_row=tile.get('size_row', 1), size_col=tile.get('size_col', 1),
+                                        fertilizer_state=tile.get('fertilizer_state', 0), has_magic_dust=tile.get('has_magic_dust', False),
+                                        rotation=tile.get('rotation', 0)
+                                    )
+                                    tile['r'] = new_x[i]
+                                    tile['c'] = new_y[i]
+                                    tile['rotation'] = rots[i] % 2
+                                    new_tb = make_starter_tile(
+                                        tile['id'], ident_bytes, tile['r'], tile['c'],
+                                        crop_id=tile.get('crop_id', 0), field_state=tile.get('field_state', 1),
+                                        object_id=tile.get('object_id', 1), object_type=tile.get('object_type', 0),
+                                        finish_time=tile.get('finish_time', 0), size_row=tile.get('size_row', 1), size_col=tile.get('size_col', 1),
+                                        fertilizer_state=tile.get('fertilizer_state', 0), has_magic_dust=tile.get('has_magic_dust', False),
+                                        rotation=tile.get('rotation', 0)
+                                    )
+                                    moved_inserts.extend(new_tb)
+                                    moved_deletes.extend(old_tb)
+                            save_user_save(user_save, username)
+                            self.log_message(f"🛠️ [DÜZENLEME MODU] {count} obje yeniden yerleştirildi ve kaydedildi")
+                            tag6_pkt = build_tag6(req_id, [
+                                (b'farm_tile', 68, bytes(moved_inserts), bytes(moved_deletes))
+                            ])
+                            safe_send(pack_ws_frame(tag6_pkt))
+                            continue
+                        tag6_pkt = build_tag6(req_id, [])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
+
+                    # 🎨 BUY BACKGROUND REDUCER
+                    if rname == 'buy_background':
+                        if len(args) >= 1:
+                            bg_id = args[0]
+                            cost_m = 0
+                            cost_g = 10 if bg_id == 2 else 0 # 2 = Valentine's Day (10 gold), 0 = Normal, 1 = Winter
+                            owned = user_save.setdefault('owned_backgrounds', [0, 1])
+                            if bg_id not in owned and user_save.get('gold', 0) >= cost_g and user_save.get('money', 0) >= cost_m:
+                                old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                                user_save['gold'] -= cost_g
+                                user_save['money'] -= cost_m
+                                owned.append(bg_id)
+                                save_user_save(user_save, username)
+                                new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                                new_bg = bytearray()
+                                new_bg.extend(struct.pack('<Q', int(bg_id) + 1))
+                                new_bg.extend(ident_bytes)
+                                new_bg.append(int(bg_id) & 0xFF)
+                                self.log_message(f"🎨 Arka Plan Satın Alındı: ID {bg_id} (-{cost_g} Altın, -{cost_m} Para)")
+                                tag6_pkt = build_tag6(req_id, [
+                                    (b'my_backgrounds', 41, bytes(new_bg), b''),
+                                    (b'player_wallet', 56, new_wallet, old_wallet)
+                                ])
+                                safe_send(pack_ws_frame(tag6_pkt))
+                                continue
+                        tag6_pkt = build_tag6(req_id, [])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
+
+                    # 🎨 SET BACKGROUND REDUCER
+                    if rname == 'set_background':
+                        if len(args) >= 1:
+                            bg_id = args[0]
+                            owned = user_save.setdefault('owned_backgrounds', [0, 1])
+                            if bg_id <= 1 or bg_id in owned:
+                                old_player = make_player_full_row(ident_bytes, user_save)
+                                user_save['background_id'] = bg_id
+                                save_user_save(user_save, username)
+                                new_player = make_player_full_row(ident_bytes, user_save)
+                                self.log_message(f"🎨 Arka Plan Seçildi: ID {bg_id}")
+                                tag6_pkt = build_tag6(req_id, [
+                                    (b'player', len(new_player), new_player, old_player)
+                                ])
+                                safe_send(pack_ws_frame(tag6_pkt))
+                                continue
+                        tag6_pkt = build_tag6(req_id, [])
+                        safe_send(pack_ws_frame(tag6_pkt))
+                        continue
 
                     # 📜 REFRESH QUEST BOARD REDUCER
                     if rname == 'refresh_quest_board':
@@ -2265,15 +2431,43 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         if user_save['xp'] >= user_save.get('level', 1) * 100:
                             user_save['level'] = user_save.get('level', 1) + 1
 
+                        # In official SpacetimeDB engine, expanding farm adds 8 rows to grid and shifts all tiles: row += 8
+                        moved_inserts = bytearray()
+                        moved_deletes = bytearray()
+                        for t in user_save.get('farm_tiles', []):
+                            old_r = t['r']
+                            old_tb = make_starter_tile(
+                                t['id'], ident_bytes, old_r, t['c'],
+                                crop_id=t.get('crop_id', 0), field_state=t.get('field_state', 1),
+                                object_id=t.get('object_id', 1), object_type=t.get('object_type', 0),
+                                finish_time=t.get('finish_time', 0), size_row=t.get('size_row', 1),
+                                size_col=t.get('size_col', 1), fertilizer_state=t.get('fertilizer_state', 0),
+                                has_magic_dust=t.get('has_magic_dust', False), rotation=t.get('rotation', 0)
+                            )
+                            t['r'] = old_r + 8
+                            new_tb = make_starter_tile(
+                                t['id'], ident_bytes, t['r'], t['c'],
+                                crop_id=t.get('crop_id', 0), field_state=t.get('field_state', 1),
+                                object_id=t.get('object_id', 1), object_type=t.get('object_type', 0),
+                                finish_time=t.get('finish_time', 0), size_row=t.get('size_row', 1),
+                                size_col=t.get('size_col', 1), fertilizer_state=t.get('fertilizer_state', 0),
+                                has_magic_dust=t.get('has_magic_dust', False), rotation=t.get('rotation', 0)
+                            )
+                            moved_inserts.extend(new_tb)
+                            moved_deletes.extend(old_tb)
+
                         save_user_save(user_save, username)
                         new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
                         new_player = make_player_full_row(ident_bytes, user_save, farm_size=target_size)
-                        self.log_message(f"🏞️ Çiftlik Genişletildi: Hedef Boyut {target_size} (+{exp_xp} XP)")
+                        self.log_message(f"🏞️ Çiftlik Genişletildi: Hedef Boyut {target_size} (+{exp_xp} XP, {len(user_save.get('farm_tiles', []))} obje kaydırıldı)")
 
-                        tag6_pkt = build_tag6(req_id, [
+                        tbls = [
                             (b'player', len(new_player), new_player, old_player),
                             (b'player_wallet', 56, new_wallet, old_wallet)
-                        ])
+                        ]
+                        if moved_inserts:
+                            tbls.append((b'farm_tile', 68, bytes(moved_inserts), bytes(moved_deletes)))
+                        tag6_pkt = build_tag6(req_id, tbls)
                         safe_send(pack_ws_frame(tag6_pkt))
                         continue
 
@@ -2333,8 +2527,10 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
 
                         target_tile = next((t for t in user_save.get('farm_tiles', []) if t['r'] == r and t['c'] == c), None)
                         if not target_tile:
-                            new_id = 1000000 + len(user_save.get('farm_tiles', [])) + 1
-                            target_tile = {'id': new_id, 'r': r, 'c': c, 'crop_id': 0, 'field_state': 1, 'object_id': 1, 'object_type': 0, 'finish_time': 0}
+                            max_id = max([t.get('id', 1000000) for t in user_save.get('farm_tiles', [])], default=1000000)
+                            new_id = max(max_id, user_save.get('last_tile_id', 1000000)) + 1
+                            user_save['last_tile_id'] = new_id
+                            target_tile = {'id': new_id, 'r': r, 'c': c, 'crop_id': 0, 'field_state': 1, 'object_id': 1, 'object_type': 0, 'finish_time': 0, 'rotation': 0}
                             user_save['farm_tiles'].append(target_tile)
 
                         now_ms = int(time.time() * 1000)
@@ -2348,7 +2544,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             size_row=target_tile.get('size_row', 1),
                             size_col=target_tile.get('size_col', 1),
                             fertilizer_state=target_tile.get('fertilizer_state', 0),
-                            has_magic_dust=target_tile.get('has_magic_dust', False)
+                            has_magic_dust=target_tile.get('has_magic_dust', False),
+                            rotation=target_tile.get('rotation', 0)
                         )
                         old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
                         old_res = make_resources_row(ident_bytes, user_save=user_save)
@@ -2511,7 +2708,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             size_row=target_tile.get('size_row', 1),
                             size_col=target_tile.get('size_col', 1),
                             fertilizer_state=target_tile.get('fertilizer_state', 0),
-                            has_magic_dust=target_tile.get('has_magic_dust', False)
+                            has_magic_dust=target_tile.get('has_magic_dust', False),
+                            rotation=target_tile.get('rotation', 0)
                         )
                         new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
                         new_res = make_resources_row(ident_bytes, user_save=user_save)
