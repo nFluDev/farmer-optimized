@@ -2313,14 +2313,15 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 self.log_message(f"🌾 Hasat yapıldı: Tarla ({r},{c}) (+{h_xp} XP, +{h_money} Para)")
                                 upd_s = update_user_achievement(user_save, ident_bytes, 5, 1)
                                 if upd_s: ach_updates.append(upd_s)
-                                cat = crop_cfg.get('category', '').lower()
-                                if 'grain' in cat or crop_id in (1010, 1017, 1019):
+                                cat = crop_cfg.get('category', 0)
+                                cat_str = str(cat).lower()
+                                if cat == 2 or 'grain' in cat_str or crop_id in (1010, 1017, 1019):
                                     upd_c = update_user_achievement(user_save, ident_bytes, 8, 1)
                                     if upd_c: ach_updates.append(upd_c)
-                                elif 'fruit' in cat or crop_id in (1014, 1015):
+                                elif cat == 0 or 'fruit' in cat_str or crop_id in (1014, 1015):
                                     upd_c = update_user_achievement(user_save, ident_bytes, 6, 1)
                                     if upd_c: ach_updates.append(upd_c)
-                                elif 'veg' in cat or crop_id in (1012, 1013, 1016, 1020):
+                                elif cat == 1 or 'veg' in cat_str or crop_id in (1012, 1013, 1016, 1020):
                                     upd_c = update_user_achievement(user_save, ident_bytes, 7, 1)
                                     if upd_c: ach_updates.append(upd_c)
                                 else:
@@ -2431,7 +2432,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 break
             except Exception as e:
-                self.log_message(f"❌ [PRIVATE SERVER ERROR] {e}")
+                import traceback
+                self.log_message(f"❌ [PRIVATE SERVER ERROR] {e}\n{traceback.format_exc()}")
                 break
 
         stop_heartbeat = True

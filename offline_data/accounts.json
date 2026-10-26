@@ -2,7 +2,7 @@
   {
     "username": "test",
     "password": "test",
-    "isDefault": false,
+    "isDefault": true,
     "addedAt": "2026-10-26 18:54:24"
   },
   {
