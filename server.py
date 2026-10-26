@@ -292,6 +292,27 @@ def make_achievement_row(ach_id, ident_bytes, achievement_type_id, count, level=
     b.extend(struct.pack('<B', int(level)))              # 5: level (1)
     return bytes(b)
 
+def make_background_row(bg_id, ident_bytes):
+    b = bytearray()
+    b.extend(struct.pack('<Q', int(bg_id) + 1))          # 0: id (8)
+    b.extend(ident_bytes)                                # 1: identity (32)
+    b.extend(struct.pack('<B', int(bg_id)))              # 2: backgroundId (1)
+    return bytes(b)
+
+def xp_for_level(level):
+    if level <= 0: return 0
+    if level == 1: return 100
+    steps = level - 2
+    sumK = steps * (steps + 1) // 2
+    sumKSquared = steps * (steps + 1) * (2 * steps + 1) // 6
+    return 100 + 500 + 815 * sumK + 85 * sumKSquared + 500 * steps
+
+def level_from_xp(xp):
+    level = 0
+    while xp >= xp_for_level(level + 1):
+        level += 1
+    return max(1, level)
+
 def update_user_achievement(user_save, ident_bytes, ach_type_id, delta):
     achievements = user_save.setdefault('achievements', {})
     ach_str = str(ach_type_id)
@@ -486,11 +507,13 @@ def make_quest_slot_row(quest_id, ident_bytes, slot, template_id, progress, goal
 
 def generate_random_quest(quest_id, slot, level=1):
     tmpl_choices = [
-        (1, 'harvest_animal', 1, 0, (6, 15), (500, 1500)),
-        (2, 'harvest_animal', 3, 1, (10, 20), (2, 5)),
-        (3, 'harvest_animal', 2, 3, (5, 12), (15, 30)),
-        (5, 'harvest_tree', 2, 0, (6, 16), (400, 1200)),
-        (6, 'harvest_tree', 3, 12, (8, 18), (1, 1)),
+        # (questTemplateId, typeToCollect, rarity, rewardType, (min_goal, max_goal), (min_reward, max_reward))
+        (1, 'harvest_seed', 1, 0, (10, 15), (600, 1500)),    # 🌾 Tarla / Buğday Hasadı (10-15 hasat, Para ödülü)
+        (1, 'harvest_seed', 1, 2, (10, 15), (100, 250)),     # 🌾 Tarla Hasadı (10-15 hasat, XP ödülü)
+        (1, 'harvest_animal', 1, 0, (4, 8), (500, 1200)),     # 🐔 Hayvan Hasadı (4-8 hasat, Para ödülü)
+        (2, 'harvest_animal', 3, 1, (6, 12), (2, 5)),         # 🐔 Hayvan Hasadı (Altın ödülü)
+        (5, 'harvest_tree', 2, 0, (4, 8), (700, 1600)),       # 🌳 Ağaç Hasadı (4-8 hasat, Para ödülü)
+        (6, 'harvest_tree', 3, 12, (5, 10), (1, 2)),          # 🌳 Ağaç Hasadı (Bilet ödülü)
     ]
     tmpl_id, ttc, rarity, rw_type, (g_min, g_max), (r_min, r_max) = random.choice(tmpl_choices)
     goal = random.randint(g_min, g_max)
@@ -561,7 +584,7 @@ def build_tag4(tables):
     pkt.append(0x04) # Tag 4 (TransactionUpdate)
 
     from collections import defaultdict
-    qs_groups = defaultdict(list)
+    qs_map = defaultdict(lambda: defaultdict(lambda: {'row_len': 0, 'inserts': bytearray(), 'deletes': bytearray()}))
     for item in tables:
         if len(item) == 3:
             tname, row_len, insert_data = item
@@ -569,34 +592,38 @@ def build_tag4(tables):
         else:
             tname, row_len, insert_data, delete_data = item
         if tname == b'player_presence':
-            qs_groups[1].append((tname, row_len, insert_data, delete_data))
-            qs_groups[3].append((tname, row_len, insert_data, delete_data))
+            target_qs = [1, 3]
         elif tname in (b'farm_tile', b'stall_animal'):
-            qs_groups[3].append((tname, row_len, insert_data, delete_data))
+            target_qs = [3]
         else:
-            qs_groups[1].append((tname, row_len, insert_data, delete_data))
+            target_qs = [1]
+        for qid in target_qs:
+            entry = qs_map[qid][tname]
+            entry['row_len'] = row_len
+            entry['inserts'].extend(insert_data)
+            entry['deletes'].extend(delete_data)
 
-    pkt.extend(struct.pack('<I', len(qs_groups)))
-    for qs_id in sorted(qs_groups.keys()):
-        tbl_list = qs_groups[qs_id]
-        tbl_list.sort(key=lambda x: x[0])
+    pkt.extend(struct.pack('<I', len(qs_map)))
+    for qs_id in sorted(qs_map.keys()):
+        tbl_dict = qs_map[qs_id]
         pkt.extend(struct.pack('<I', qs_id))
-        pkt.extend(struct.pack('<I', len(tbl_list)))
-        for tname, row_len, insert_data, delete_data in tbl_list:
+        pkt.extend(struct.pack('<I', len(tbl_dict)))
+        for tname in sorted(tbl_dict.keys()):
+            entry = tbl_dict[tname]
             pkt.extend(struct.pack('<I', len(tname)) + tname)
             pkt.extend(struct.pack('<I', 1))
             pkt.append(0x00) # TableUpdateRows::PersistentTable
             # inserts:
             pkt.append(0x00) # RowSizeHint::FixedSize
-            pkt.extend(struct.pack('<H', row_len))
-            pkt.extend(struct.pack('<I', len(insert_data)))
-            pkt.extend(insert_data)
+            pkt.extend(struct.pack('<H', entry['row_len']))
+            pkt.extend(struct.pack('<I', len(entry['inserts'])))
+            pkt.extend(entry['inserts'])
             # deletes:
             pkt.append(0x00) # RowSizeHint::FixedSize
-            pkt.extend(struct.pack('<H', row_len))
-            pkt.extend(struct.pack('<I', len(delete_data)))
-            if delete_data:
-                pkt.extend(delete_data)
+            pkt.extend(struct.pack('<H', entry['row_len']))
+            pkt.extend(struct.pack('<I', len(entry['deletes'])))
+            if entry['deletes']:
+                pkt.extend(entry['deletes'])
     return bytes(pkt)
 
 def build_tag6(req_id, tables=None):
@@ -615,9 +642,8 @@ def build_tag6(req_id, tables=None):
     pkt.append(0x00) # ReducerOutcome::Ok
     pkt.extend(struct.pack('<I', 0)) # retValue: empty byteArray
 
-    # Group tables by querySetId
     from collections import defaultdict
-    qs_groups = defaultdict(list)
+    qs_map = defaultdict(lambda: defaultdict(lambda: {'row_len': 0, 'inserts': bytearray(), 'deletes': bytearray()}))
     for item in tables:
         if len(item) == 3:
             tname, row_len, insert_data = item
@@ -625,34 +651,38 @@ def build_tag6(req_id, tables=None):
         else:
             tname, row_len, insert_data, delete_data = item
         if tname == b'player_presence':
-            qs_groups[1].append((tname, row_len, insert_data, delete_data))
-            qs_groups[3].append((tname, row_len, insert_data, delete_data))
+            target_qs = [1, 3]
         elif tname in (b'farm_tile', b'stall_animal'):
-            qs_groups[3].append((tname, row_len, insert_data, delete_data))
+            target_qs = [3]
         else:
-            qs_groups[1].append((tname, row_len, insert_data, delete_data))
+            target_qs = [1]
+        for qid in target_qs:
+            entry = qs_map[qid][tname]
+            entry['row_len'] = row_len
+            entry['inserts'].extend(insert_data)
+            entry['deletes'].extend(delete_data)
 
-    pkt.extend(struct.pack('<I', len(qs_groups)))
-    for qs_id in sorted(qs_groups.keys()):
-        tbl_list = qs_groups[qs_id]
-        tbl_list.sort(key=lambda x: x[0])
+    pkt.extend(struct.pack('<I', len(qs_map)))
+    for qs_id in sorted(qs_map.keys()):
+        tbl_dict = qs_map[qs_id]
         pkt.extend(struct.pack('<I', qs_id))
-        pkt.extend(struct.pack('<I', len(tbl_list)))
-        for tname, row_len, insert_data, delete_data in tbl_list:
+        pkt.extend(struct.pack('<I', len(tbl_dict)))
+        for tname in sorted(tbl_dict.keys()):
+            entry = tbl_dict[tname]
             pkt.extend(struct.pack('<I', len(tname)) + tname)
             pkt.extend(struct.pack('<I', 1)) # TableUpdateRows vector length is always 1
             pkt.append(0x00) # TableUpdateRows::PersistentTable
             # inserts:
             pkt.append(0x00) # RowSizeHint::FixedSize
-            pkt.extend(struct.pack('<H', row_len))
-            pkt.extend(struct.pack('<I', len(insert_data)))
-            pkt.extend(insert_data)
+            pkt.extend(struct.pack('<H', entry['row_len']))
+            pkt.extend(struct.pack('<I', len(entry['inserts'])))
+            pkt.extend(entry['inserts'])
             # deletes:
             pkt.append(0x00) # RowSizeHint::FixedSize
-            pkt.extend(struct.pack('<H', row_len))
-            pkt.extend(struct.pack('<I', len(delete_data)))
-            if delete_data:
-                pkt.extend(delete_data)
+            pkt.extend(struct.pack('<H', entry['row_len']))
+            pkt.extend(struct.pack('<I', len(entry['deletes'])))
+            if entry['deletes']:
+                pkt.extend(entry['deletes'])
 
     return bytes(pkt)
 
@@ -1431,28 +1461,36 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         background_id=user_save.get('background_id', 0)
                     )
                     send_fragmented_ws(sock, template, chunk_size=4096, lock=ws_lock)
-                    # Initialize player wallet, spin ticket resources and active quests
+                    # Initialize player wallet, spin ticket resources, achievements, backgrounds and active quests
                     init_wallet = make_wallet_row(ident_bytes, user_save.get('money', 2500), user_save.get('gold', 20), user_save.get('xp', 0))
                     init_res = make_resources_row(ident_bytes, user_save=user_save)
                     tag4_tables = [
                         (b'my_resources', 147, init_res, b''),
                         (b'player_wallet', 56, init_wallet, b'')
                     ]
-                    # Send progressed achievements if any
-                    user_achs = user_save.get('achievements') or {}
-                    ach_updates = []
-                    for ach_str, entry in user_achs.items():
-                        if isinstance(entry, dict) and entry.get('count', 0) > 0:
-                            try:
-                                ach_id = int(ach_str)
-                                ach_updates.append(make_achievement_row(
-                                    ach_id + 1, ident_bytes, ach_id, entry.get('count', 0), entry.get('level', 0)
-                                ))
-                            except Exception:
-                                pass
-                    if ach_updates:
-                        tag4_tables.append((b'achievement', 53, b''.join(ach_updates), b''))
+                    # Pre-populate all achievements (0..38) so client local cache has every row
+                    user_achs = user_save.setdefault('achievements', {})
+                    all_ach_rows = []
+                    for ach_id in range(39):
+                        ach_str = str(ach_id)
+                        entry = user_achs.get(ach_str, {"count": 0, "level": 0})
+                        all_ach_rows.append(make_achievement_row(
+                            ach_id + 1, ident_bytes, ach_id, entry.get('count', 0), entry.get('level', 0)
+                        ))
+                    tag4_tables.append((b'achievement', 53, b''.join(all_ach_rows), b''))
+
+                    # Send owned backgrounds (Normal 0 and Winter 1 are free & owned by default)
+                    owned_bgs = user_save.setdefault('owned_backgrounds', [0, 1])
+                    if 0 not in owned_bgs: owned_bgs.append(0)
+                    if 1 not in owned_bgs: owned_bgs.append(1)
+                    bg_rows = [make_background_row(bg_id, ident_bytes) for bg_id in owned_bgs]
+                    tag4_tables.append((b'my_backgrounds', 41, b''.join(bg_rows), b''))
+
+                    # Active quests with slot migration (4..6 -> 9..11)
                     if user_save.get('quests'):
+                        for q in user_save['quests']:
+                            if 4 <= q.get('slot', 0) <= 6:
+                                q['slot'] = q['slot'] + 5
                         q_bytes = b''.join([
                             make_quest_slot_row(
                                 q['id'], ident_bytes, q['slot'], q['quest_template_id'],
@@ -1625,9 +1663,11 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 self.log_message(f"🎡💵 [ALTIN ÇARKI] 10.000 Para Kazanıldı! (Roll: {roll:.3f})")
                             elif roll < 0.85: # +15%
                                 reward_type = 2 # xp
-                                reward_amount = 5000
+                                u_lvl = user_save.get('level', 1)
+                                reward_amount = max(100, int(xp_for_level(u_lvl + 1) - xp_for_level(u_lvl)))
                                 user_save['xp'] = user_save.get('xp', 0) + reward_amount
-                                self.log_message(f"🎡⭐ [ALTIN ÇARKI] 5.000 XP Kazanıldı! (Roll: {roll:.3f})")
+                                user_save['level'] = level_from_xp(user_save['xp'])
+                                self.log_message(f"🎡⭐ [ALTIN ÇARKI] {reward_amount:,} XP Kazanıldı! (Seviye: {user_save['level']})")
                             elif roll < 0.90: # +5%
                                 reward_type = 5 # premiumFertilizer
                                 reward_amount = 500
@@ -1809,6 +1849,23 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             user_save['money'] = max(0, user_save.get('money', 2500) - cost_money)
                             user_save['gold'] = max(0, user_save.get('gold', 20) - cost_gold)
 
+                            ach_updates = []
+                            if cost_money > 0:
+                                upd_sp = update_user_achievement(user_save, ident_bytes, 1, cost_money)
+                                if upd_sp: ach_updates.append(upd_sp)
+                            if obj_type == 1: # Tree
+                                upd_t = update_user_achievement(user_save, ident_bytes, 32, 1)
+                                if upd_t: ach_updates.append(upd_t)
+                            elif obj_type == 2: # Animal
+                                upd_a = update_user_achievement(user_save, ident_bytes, 4, 1)
+                                if upd_a: ach_updates.append(upd_a)
+                            elif obj_type == 4: # Decoration
+                                upd_d = update_user_achievement(user_save, ident_bytes, 3, 1)
+                                if upd_d: ach_updates.append(upd_d)
+                            elif obj_type == 3: # Building
+                                upd_b = update_user_achievement(user_save, ident_bytes, 2, 1)
+                                if upd_b: ach_updates.append(upd_b)
+
                             existing_tile = next((t for t in user_save.get('farm_tiles', []) if t['r'] == row and t['c'] == col), None)
                             old_tile_bytes = b''
                             if existing_tile:
@@ -1857,10 +1914,13 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
                             self.log_message(f"🏗️ Obje Satın Alındı: ({row}, {col}), Obje {obj_id} (Tip {obj_type}) (-{cost_money} Para, -{cost_gold} Altın)")
 
-                            tag6_pkt = build_tag6(req_id, [
+                            tbls_to_send = [
                                 (b'farm_tile', 68, tile_bytes, old_tile_bytes),
                                 (b'player_wallet', 56, new_wallet, old_wallet)
-                            ])
+                            ]
+                            if ach_updates:
+                                tbls_to_send.extend(ach_updates)
+                            tag6_pkt = build_tag6(req_id, tbls_to_send)
                             safe_send(pack_ws_frame(tag6_pkt))
                             continue
 
@@ -2180,6 +2240,8 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             cost_m = 0
                             cost_g = 10 if bg_id == 2 else 0 # 2 = Valentine's Day (10 gold), 0 = Normal, 1 = Winter
                             owned = user_save.setdefault('owned_backgrounds', [0, 1])
+                            if 0 not in owned: owned.append(0)
+                            if 1 not in owned: owned.append(1)
                             if bg_id not in owned and user_save.get('gold', 0) >= cost_g and user_save.get('money', 0) >= cost_m:
                                 old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
                                 user_save['gold'] -= cost_g
@@ -2187,8 +2249,10 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 owned.append(bg_id)
                                 save_user_save(user_save, username)
                                 new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                                new_bg_row = make_background_row(bg_id, ident_bytes)
                                 self.log_message(f"🎨 Arka Plan Satın Alındı: ID {bg_id} (-{cost_g} Altın, -{cost_m} Para)")
                                 tag6_pkt = build_tag6(req_id, [
+                                    (b'my_backgrounds', 41, new_bg_row, b''),
                                     (b'player_wallet', 56, new_wallet, old_wallet)
                                 ])
                                 safe_send(pack_ws_frame(tag6_pkt))
@@ -2202,7 +2266,9 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         if len(args) >= 1:
                             bg_id = args[0]
                             owned = user_save.setdefault('owned_backgrounds', [0, 1])
-                            if bg_id <= 1 or bg_id in owned:
+                            if 0 not in owned: owned.append(0)
+                            if 1 not in owned: owned.append(1)
+                            if bg_id in owned or bg_id <= 1:
                                 old_player = make_player_full_row(ident_bytes, user_save)
                                 user_save['background_id'] = bg_id
                                 save_user_save(user_save, username)
@@ -2224,7 +2290,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         existing_slots = {q['slot'] for q in user_save['quests']}
                         new_quests = []
                         now_id_base = int(time.time() * 1000) % 10000000
-                        for s in range(4): # Board slots: 0, 1, 2, 3
+                        for s in range(9): # Board slots: 0 to 8 (9 total slots)
                             if s not in existing_slots:
                                 q_id = now_id_base + s + 1
                                 q = generate_random_quest(q_id, s, level=user_save.get('level', 1))
@@ -2254,10 +2320,10 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                     if rname == 'accept_quest':
                         q_id = int.from_bytes(args[:8], 'little') if len(args) >= 8 else 0
                         quest = next((q for q in user_save.get('quests', []) if q['id'] == q_id), None)
-                        if quest and quest['slot'] < 4:
-                            taken_accepted = {q['slot'] for q in user_save.get('quests', []) if 4 <= q['slot'] <= 6}
+                        if quest and quest['slot'] < 9:
+                            taken_accepted = {q['slot'] for q in user_save.get('quests', []) if 9 <= q['slot'] <= 11}
                             if len(taken_accepted) < 3:
-                                next_slot = next((s for s in (4, 5, 6) if s not in taken_accepted), None)
+                                next_slot = next((s for s in (9, 10, 11) if s not in taken_accepted), None)
                                 if next_slot is not None:
                                     old_board_slot = quest['slot']
                                     old_quest_bytes = make_quest_slot_row(
@@ -2296,7 +2362,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                     if rname == 'reject_quest':
                         q_id = int.from_bytes(args[:8], 'little') if len(args) >= 8 else 0
                         quest = next((q for q in user_save.get('quests', []) if q['id'] == q_id), None)
-                        if quest and quest['slot'] < 4:
+                        if quest and quest['slot'] < 9:
                             board_slot = quest['slot']
                             old_quest_bytes = make_quest_slot_row(
                                 quest['id'], ident_bytes, quest['slot'], quest['quest_template_id'],
@@ -2365,14 +2431,22 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             pass_gain = quest.get('rarity', 1) * 25
                             user_save['pass_xp'] = user_save.get('pass_xp', 0) + pass_gain
 
+                            ach_updates = []
                             if rw_tag == 0: # money
                                 user_save['money'] = user_save.get('money', 2500) + amt
+                                upd_m = update_user_achievement(user_save, ident_bytes, 0, amt)
+                                if upd_m: ach_updates.append(upd_m)
                                 self.log_message(f"🎉 [GÖREV TAMAMLANDI] +{amt} Para ve +{pass_gain} Sezon Bileti XP!")
                             elif rw_tag == 1: # gold
                                 user_save['gold'] = user_save.get('gold', 20) + amt
                                 self.log_message(f"🎉 [GÖREV TAMAMLANDI] +{amt} Altın ve +{pass_gain} Sezon Bileti XP!")
                             elif rw_tag == 2: # xp
                                 user_save['xp'] = user_save.get('xp', 0) + amt
+                                old_lvl = user_save.get('level', 1)
+                                new_lvl = level_from_xp(user_save['xp'])
+                                if new_lvl > old_lvl:
+                                    user_save['level'] = new_lvl
+                                    self.log_message(f"🎉 TEBRİKLER! Seviye Atlandı: Seviye {new_lvl}!")
                                 self.log_message(f"🎉 [GÖREV TAMAMLANDI] +{amt} XP ve +{pass_gain} Sezon Bileti XP!")
                             elif rw_tag == 12: # spinTickets
                                 user_save['spin_tickets'] = user_save.get('spin_tickets', 0) + amt
@@ -2384,11 +2458,14 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
                             new_res = make_resources_row(ident_bytes, user_save=user_save)
 
-                            tag6_pkt = build_tag6(req_id, [
+                            tbls_send = [
                                 (b'my_quests', 79, b'', old_quest_bytes),
                                 (b'my_resources', 147, new_res, old_res),
                                 (b'player_wallet', 56, new_wallet, old_wallet)
-                            ])
+                            ]
+                            if ach_updates:
+                                tbls_send.extend(ach_updates)
+                            tag6_pkt = build_tag6(req_id, tbls_send)
                             safe_send(pack_ws_frame(tag6_pkt))
                             continue
                         tag6_pkt = build_tag6(req_id, [])
@@ -2555,7 +2632,10 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             target_tile['crop_id'] = 0
                             target_tile['finish_time'] = 0
                             target_tile['fertilizer_state'] = 0
-                            self.log_message(f"🚜 Tarla sürüldü: ({r},{c})")
+                            user_save['money'] = max(0, user_save.get('money', 2500) - 10)
+                            upd_p = update_user_achievement(user_save, ident_bytes, 1, 10)
+                            if upd_p: ach_updates.append(upd_p)
+                            self.log_message(f"🚜 Tarla sürüldü: ({r},{c}) (-10 Para)")
                         elif act_type == 1: # sow
                             target_tile['field_state'] = 2
                             target_tile['crop_id'] = crop
@@ -2565,7 +2645,10 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             finish_time = now_ms + (grow_min * 60 * 1000)
                             target_tile['finish_time'] = finish_time
                             user_save['money'] = max(0, user_save.get('money', 2500) - seed_cost)
-                            self.log_message(f"🌱 Tohum ekildi: Tarla ({r},{c}), Ürün {crop} (Büyüme: {grow_min} dk, Bitiş: {time.strftime('%H:%M:%S', time.localtime(finish_time/1000))})")
+                            if seed_cost > 0:
+                                upd_sow = update_user_achievement(user_save, ident_bytes, 1, seed_cost)
+                                if upd_sow: ach_updates.append(upd_sow)
+                            self.log_message(f"🌱 Tohum ekildi: Tarla ({r},{c}), Ürün {crop} (-{seed_cost} Para, Büyüme: {grow_min} dk, Bitiş: {time.strftime('%H:%M:%S', time.localtime(finish_time/1000))})")
                         elif act_type in (2, 5, 7): # harvest (field, tree, or animal)
                             obj_type = target_tile.get('object_type', 0)
                             h_money = 25
@@ -2580,6 +2663,10 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 self.log_message(f"🌳 Ağaç hasat edildi: ({r},{c}) (+{h_xp} XP, +{h_money} Para, Sonraki hasat: {grow_min} dk)")
                                 upd_t = update_user_achievement(user_save, ident_bytes, 10, 1)
                                 if upd_t: ach_updates.append(upd_t)
+                                upd_dt = update_user_achievement(user_save, ident_bytes, 26, 1)
+                                if upd_dt: ach_updates.append(upd_dt)
+                                upd_mc = update_user_achievement(user_save, ident_bytes, 28, 1)
+                                if upd_mc: ach_updates.append(upd_mc)
                             elif obj_type == 2: # Animal
                                 animal_cfg = ANIMALS_BY_ID.get(target_tile.get('object_id', 2000), {})
                                 h_money = animal_cfg.get('harvest_money', 80)
@@ -2589,6 +2676,10 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 self.log_message(f"🐔 Hayvan hasat edildi: ({r},{c}) (+{h_xp} XP, +{h_money} Para, Sonraki hasat: {grow_min} dk)")
                                 upd_a = update_user_achievement(user_save, ident_bytes, 11, 1)
                                 if upd_a: ach_updates.append(upd_a)
+                                upd_da = update_user_achievement(user_save, ident_bytes, 27, 1)
+                                if upd_da: ach_updates.append(upd_da)
+                                upd_mc = update_user_achievement(user_save, ident_bytes, 28, 1)
+                                if upd_mc: ach_updates.append(upd_mc)
                             else: # Field crop
                                 crop_id = target_tile.get('crop_id', crop)
                                 crop_cfg = CROPS_BY_ID.get(crop_id, {})
@@ -2606,34 +2697,47 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 if cat == 2 or 'grain' in cat_str or crop_id in (1010, 1017, 1019):
                                     upd_c = update_user_achievement(user_save, ident_bytes, 8, 1)
                                     if upd_c: ach_updates.append(upd_c)
+                                    upd_d = update_user_achievement(user_save, ident_bytes, 22, 1)
+                                    if upd_d: ach_updates.append(upd_d)
                                 elif cat == 0 or 'fruit' in cat_str or crop_id in (1014, 1015):
                                     upd_c = update_user_achievement(user_save, ident_bytes, 6, 1)
                                     if upd_c: ach_updates.append(upd_c)
+                                    upd_d = update_user_achievement(user_save, ident_bytes, 23, 1)
+                                    if upd_d: ach_updates.append(upd_d)
                                 elif cat == 1 or 'veg' in cat_str or crop_id in (1012, 1013, 1016, 1020):
                                     upd_c = update_user_achievement(user_save, ident_bytes, 7, 1)
                                     if upd_c: ach_updates.append(upd_c)
+                                    upd_d = update_user_achievement(user_save, ident_bytes, 25, 1)
+                                    if upd_d: ach_updates.append(upd_d)
                                 else:
                                     upd_c = update_user_achievement(user_save, ident_bytes, 9, 1)
                                     if upd_c: ach_updates.append(upd_c)
+                                    upd_d = update_user_achievement(user_save, ident_bytes, 24, 1)
+                                    if upd_d: ach_updates.append(upd_d)
+                                upd_mc = update_user_achievement(user_save, ident_bytes, 28, 1)
+                                if upd_mc: ach_updates.append(upd_mc)
 
                             upd_m = update_user_achievement(user_save, ident_bytes, 0, h_money)
                             if upd_m: ach_updates.append(upd_m)
 
                             user_save['xp'] = user_save.get('xp', 0) + h_xp
                             user_save['money'] = user_save.get('money', 2500) + h_money
-                            if user_save['xp'] >= user_save['level'] * 100:
-                                user_save['level'] += 1
-                                self.log_message(f"🎉 TEBRİKLER! Seviye Atlandı: Seviye {user_save['level']}!")
+                            old_lvl = user_save.get('level', 1)
+                            new_lvl = level_from_xp(user_save['xp'])
+                            if new_lvl > old_lvl:
+                                user_save['level'] = new_lvl
+                                self.log_message(f"🎉 TEBRİKLER! Seviye Atlandı: Seviye {new_lvl}!")
 
-                            # Quest tracking
+                            # Quest tracking: accepted quests are slots 9, 10, 11
                             for q in user_save.get('quests', []):
-                                if q['slot'] >= 4 and q['progress'] < q['goal']:
+                                if 9 <= q.get('slot', 0) <= 11 and q['progress'] < q['goal']:
                                     is_match = False
-                                    if obj_type == 2 and 'animal' in q.get('type_to_collect', ''):
+                                    ttc = q.get('type_to_collect', '')
+                                    if obj_type == 0 and ('seed' in ttc or 'crop' in ttc or 'grain' in ttc or 'fruit' in ttc):
                                         is_match = True
-                                    elif obj_type == 1 and 'tree' in q.get('type_to_collect', ''):
+                                    elif obj_type == 1 and 'tree' in ttc:
                                         is_match = True
-                                    elif obj_type == 0:
+                                    elif obj_type == 2 and 'animal' in ttc:
                                         is_match = True
                                     if is_match:
                                         old_q_bytes = make_quest_slot_row(
@@ -2641,7 +2745,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                             q['progress'], q['goal'], q['rarity'], q['reward_type'],
                                             q['reward_amount'], q.get('cooldown_until', 0), q.get('expires_at', 0)
                                         )
-                                        q['progress'] += 1
+                                        q['progress'] = min(q['goal'], q['progress'] + 1)
                                         new_q_bytes = make_quest_slot_row(
                                             q['id'], ident_bytes, q['slot'], q['quest_template_id'],
                                             q['progress'], q['goal'], q['rarity'], q['reward_type'],
@@ -2663,10 +2767,11 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 if fert == 2:
                                     user_save['premium_fertilizer'] = max(0, user_save.get('premium_fertilizer', 0) - 1)
                                     self.log_message(f"🧪 Altın Gübre uygulandı: ({r},{c}) (-%50 süre)")
+                                    upd_f = update_user_achievement(user_save, ident_bytes, 21, 1)
                                 else:
                                     user_save['fertilizer'] = max(0, user_save.get('fertilizer', 0) - 1)
                                     self.log_message(f"🧪 Gübre uygulandı: ({r},{c}) (-%10 süre)")
-                                upd_f = update_user_achievement(user_save, ident_bytes, 20, 1)
+                                    upd_f = update_user_achievement(user_save, ident_bytes, 20, 1)
                                 if upd_f: ach_updates.append(upd_f)
                         elif act_type == 8: # feed animal
                             res_changed = True
