@@ -495,6 +495,224 @@ def serialize_stall_animal_row(animal, identity_hex):
     b.extend(struct.pack("<B", slot_index))
     return bytes(b)
 
+def serialize_crop_config_row(c):
+    """Serialize crop_config row into SpacetimeDB BSATN (36 bytes for standard rows)."""
+    cid = int(c.get("crop_id", 0))
+    name = (c.get("name_key") or "").encode("utf-8")
+    cost_m = int(c.get("cost_money", 0))
+    grow_t = int(c.get("grow_time_minutes", 0))
+    harv_m = int(c.get("harvest_money", 0))
+    harv_xp = int(c.get("harvest_xp", 0))
+    req_lvl = int(c.get("required_level", 0))
+    cat = int(c.get("category", 0))
+    evt = int(c.get("event_type", 0))
+    cost_g = int(c.get("cost_gold", 0))
+    pack_sz = int(c.get("pack_size", 0))
+    
+    b = bytearray()
+    b.extend(struct.pack("<H", cid))
+    b.extend(struct.pack("<I", len(name)) + name)
+    b.extend(struct.pack("<i", cost_m))
+    b.extend(struct.pack("<i", grow_t))
+    b.extend(struct.pack("<i", harv_m))
+    b.extend(struct.pack("<i", harv_xp))
+    b.extend(struct.pack("<H", req_lvl))
+    b.extend(struct.pack("<B", cat))
+    b.extend(struct.pack("<B", evt))
+    b.extend(struct.pack("<i", cost_g))
+    b.extend(struct.pack("<H", pack_sz))
+    return bytes(b)
+
+def serialize_tree_config_row(t):
+    """Serialize tree_config row into SpacetimeDB BSATN (37 bytes for standard rows)."""
+    tid = int(t.get("tree_id", 0))
+    name = (t.get("name_key") or "").encode("utf-8")
+    cost_m = int(t.get("cost_money", 0))
+    cost_g = int(t.get("cost_gold", 0))
+    grow_t = int(t.get("grow_time_minutes", 0))
+    harv_m = int(t.get("harvest_money", 0))
+    harv_xp = int(t.get("harvest_xp", 0))
+    req_lvl = int(t.get("required_level", 0))
+    evt = int(t.get("event_type", 0))
+    sz_r = int(t.get("size_row", 2))
+    sz_c = int(t.get("size_col", 2))
+    fp_r = int(t.get("footprint_rows", 2))
+    fp_c = int(t.get("footprint_cols", 2))
+    
+    b = bytearray()
+    b.extend(struct.pack("<H", tid))
+    b.extend(struct.pack("<I", len(name)) + name)
+    b.extend(struct.pack("<i", cost_m))
+    b.extend(struct.pack("<i", cost_g))
+    b.extend(struct.pack("<i", grow_t))
+    b.extend(struct.pack("<i", harv_m))
+    b.extend(struct.pack("<i", harv_xp))
+    b.extend(struct.pack("<H", req_lvl))
+    b.extend(struct.pack("<B", evt))
+    b.extend(struct.pack("<B", sz_r))
+    b.extend(struct.pack("<B", sz_c))
+    b.extend(struct.pack("<B", fp_r))
+    b.extend(struct.pack("<B", fp_c))
+    return bytes(b)
+
+def serialize_animal_config_row(a):
+    """Serialize animal_config row into SpacetimeDB BSATN (37 bytes for standard rows)."""
+    aid = int(a.get("animal_id", 0))
+    name = (a.get("name_key") or "").encode("utf-8")
+    cost_m = int(a.get("cost_money", 0))
+    cost_g = int(a.get("cost_gold", 0))
+    grow_t = int(a.get("grow_time_minutes", 0))
+    harv_m = int(a.get("harvest_money", 0))
+    harv_xp = int(a.get("harvest_xp", 0))
+    req_lvl = int(a.get("required_level", 0))
+    evt = int(a.get("event_type", 0))
+    sz_r = int(a.get("size_row", 2))
+    sz_c = int(a.get("size_col", 2))
+    fp_r = int(a.get("footprint_rows", 2))
+    fp_c = int(a.get("footprint_cols", 2))
+    
+    b = bytearray()
+    b.extend(struct.pack("<H", aid))
+    b.extend(struct.pack("<I", len(name)) + name)
+    b.extend(struct.pack("<i", cost_m))
+    b.extend(struct.pack("<i", cost_g))
+    b.extend(struct.pack("<i", grow_t))
+    b.extend(struct.pack("<i", harv_m))
+    b.extend(struct.pack("<i", harv_xp))
+    b.extend(struct.pack("<H", req_lvl))
+    b.extend(struct.pack("<B", evt))
+    b.extend(struct.pack("<B", sz_r))
+    b.extend(struct.pack("<B", sz_c))
+    b.extend(struct.pack("<B", fp_r))
+    b.extend(struct.pack("<B", fp_c))
+    return bytes(b)
+
+def serialize_decoration_config_row(d):
+    """Serialize decoration_config row into SpacetimeDB BSATN (33 bytes for standard rows)."""
+    did = int(d.get("decoration_id", 0))
+    name = (d.get("name_key") or "").encode("utf-8")
+    cost_m = int(d.get("cost_money", 0))
+    cost_g = int(d.get("cost_gold", 0))
+    xp = int(d.get("xp", 0))
+    sell_p = int(d.get("sell_price", 0))
+    req_lvl = int(d.get("required_level", 0))
+    evt = int(d.get("event_type", 0))
+    sz_r = int(d.get("size_row", 1))
+    sz_c = int(d.get("size_col", 1))
+    fp_r = int(d.get("footprint_rows", 1))
+    fp_c = int(d.get("footprint_cols", 1))
+    
+    b = bytearray()
+    b.extend(struct.pack("<H", did))
+    b.extend(struct.pack("<I", len(name)) + name)
+    b.extend(struct.pack("<i", cost_m))
+    b.extend(struct.pack("<i", cost_g))
+    b.extend(struct.pack("<i", xp))
+    b.extend(struct.pack("<i", sell_p))
+    b.extend(struct.pack("<H", req_lvl))
+    b.extend(struct.pack("<B", evt))
+    b.extend(struct.pack("<B", sz_r))
+    b.extend(struct.pack("<B", sz_c))
+    b.extend(struct.pack("<B", fp_r))
+    b.extend(struct.pack("<B", fp_c))
+    return bytes(b)
+
+def serialize_gold_wheel_reward_row(r):
+    """Serialize gold_wheel_reward row into SpacetimeDB BSATN (16 bytes)."""
+    slot = int(r[0])
+    reward_type = int(r[1][0]) if isinstance(r[1], list) else int(r[1])
+    reward_amt = int(r[2])
+    weight = int(r[3])
+    amt_per_lvl = int(r[4])
+    max_amt = int(r[5])
+    return struct.pack("<BBiHi i", slot, reward_type, reward_amt, weight, amt_per_lvl, max_amt)
+
+def serialize_money_wheel_reward_row(r):
+    """Serialize money_wheel_reward row into SpacetimeDB BSATN (20 bytes)."""
+    slot = int(r[0])
+    reward_type = int(r[1][0]) if isinstance(r[1], list) else int(r[1])
+    reward_data = int(r[2])
+    reward_amt = int(r[3])
+    weight = int(r[4])
+    amt_per_lvl = int(r[5])
+    max_amt = int(r[6])
+    return struct.pack("<BBi iHi i", slot, reward_type, reward_data, reward_amt, weight, amt_per_lvl, max_amt)
+
+def serialize_background_config_row(r):
+    """Serialize background_config row into SpacetimeDB BSATN."""
+    bg_id = int(r[0])
+    name = (r[1] or "").encode("utf-8")
+    cost_m = int(r[2])
+    cost_g = int(r[3])
+    unlock_type = int(r[4][0]) if isinstance(r[4], list) else int(r[4])
+    return struct.pack("<B", bg_id) + struct.pack("<I", len(name)) + name + struct.pack("<iiB", cost_m, cost_g, unlock_type)
+
+def serialize_achievement_config_row(r):
+    """Serialize achievement_config row into SpacetimeDB BSATN."""
+    aid = int(r[0])
+    name = (r[1] or "").encode("utf-8")
+    desc = (r[2] or "").encode("utf-8")
+    thresholds = (r[3] or "").encode("utf-8")
+    atype = int(r[4][0]) if isinstance(r[4], list) else int(r[4])
+    item_ids = (r[5] or "").encode("utf-8")
+    obtainable = bool(r[6])
+    b = bytearray()
+    b.extend(struct.pack("<H", aid))
+    b.extend(struct.pack("<I", len(name)) + name)
+    b.extend(struct.pack("<I", len(desc)) + desc)
+    b.extend(struct.pack("<I", len(thresholds)) + thresholds)
+    b.extend(struct.pack("<B", atype))
+    b.extend(struct.pack("<I", len(item_ids)) + item_ids)
+    b.extend(struct.pack("<?", obtainable))
+    return bytes(b)
+
+def serialize_achievement_row(ach, identity_hex):
+    """Serialize achievement row into SpacetimeDB BSATN."""
+    clean_id = (identity_hex[2:] if identity_hex.startswith("0x") else identity_hex).lower().ljust(64, '0')[:64]
+    id_bytes = bytes.fromhex(clean_id)[::-1]
+    aid = int(ach[0])
+    ach_id = int(ach[2])
+    count = int(ach[3])
+    distinct = (ach[4] or "").encode("utf-8")
+    lvl = int(ach[5]) if len(ach) > 5 else 0
+    b = bytearray()
+    b.extend(struct.pack("<Q", aid))
+    b.extend(id_bytes)
+    b.extend(struct.pack("<H", ach_id))
+    b.extend(struct.pack("<i", count))
+    b.extend(struct.pack("<I", len(distinct)) + distinct)
+    b.extend(struct.pack("<B", lvl))
+    return bytes(b)
+
+PRE_SERIALIZED_CONFIGS = {}
+
+def init_pre_serialized_configs():
+    """Load and pre-serialize static config tables into binary BSATN for instant client delivery."""
+    global PRE_SERIALIZED_CONFIGS
+    try:
+        with open(os.path.join(OFFLINE_DIR, "crop_config.json"), "r", encoding="utf-8") as f:
+            PRE_SERIALIZED_CONFIGS["crop_config"] = [serialize_crop_config_row(c) for c in json.load(f)]
+        with open(os.path.join(OFFLINE_DIR, "tree_config.json"), "r", encoding="utf-8") as f:
+            PRE_SERIALIZED_CONFIGS["tree_config"] = [serialize_tree_config_row(t) for t in json.load(f)]
+        with open(os.path.join(OFFLINE_DIR, "animal_config.json"), "r", encoding="utf-8") as f:
+            PRE_SERIALIZED_CONFIGS["animal_config"] = [serialize_animal_config_row(a) for a in json.load(f)]
+        with open(os.path.join(OFFLINE_DIR, "decoration_config.json"), "r", encoding="utf-8") as f:
+            PRE_SERIALIZED_CONFIGS["decoration_config"] = [serialize_decoration_config_row(d) for d in json.load(f)]
+        with open(os.path.join(OFFLINE_DIR, "gold_wheel_reward_sql.json"), "r", encoding="utf-8") as f:
+            PRE_SERIALIZED_CONFIGS["gold_wheel_reward"] = [serialize_gold_wheel_reward_row(r) for r in json.load(f)[0]["rows"]]
+        with open(os.path.join(OFFLINE_DIR, "money_wheel_reward_sql.json"), "r", encoding="utf-8") as f:
+            PRE_SERIALIZED_CONFIGS["money_wheel_reward"] = [serialize_money_wheel_reward_row(r) for r in json.load(f)[0]["rows"]]
+        with open(os.path.join(OFFLINE_DIR, "background_config.json"), "r", encoding="utf-8") as f:
+            PRE_SERIALIZED_CONFIGS["background_config"] = [serialize_background_config_row(r) for r in json.load(f)[0]["rows"]]
+        with open(os.path.join(OFFLINE_DIR, "achievement_config.json"), "r", encoding="utf-8") as f:
+            PRE_SERIALIZED_CONFIGS["achievement_config"] = [serialize_achievement_config_row(r) for r in json.load(f)[0]["rows"]]
+        print(f"📦 [SPACETIMEDB] 8 statik konfigürasyon tablosu ({len(PRE_SERIALIZED_CONFIGS['crop_config'])} tarım, {len(PRE_SERIALIZED_CONFIGS['tree_config'])} ağaç, {len(PRE_SERIALIZED_CONFIGS['animal_config'])} hayvan, {len(PRE_SERIALIZED_CONFIGS['decoration_config'])} dekor) BSATN önbelleğe alındı.")
+    except Exception as e:
+        print(f"⚠️ [SPACETIMEDB] Konfigürasyon tabloları önbellekleme hatası: {e}")
+
+# Pre-serialize static configs at import
+init_pre_serialized_configs()
+
 def build_subscribe_applied(req_id_bytes, qid_bytes, tables_data=None):
     """Build exact SpacetimeDB v2 BSATN ServerMessage::SubscribeApplied frame."""
     packet = bytearray([0x00, 0x01]) # envelope: 0x00 (uncompressed), tag: 0x01 (SubscribeApplied)
@@ -865,6 +1083,67 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                 return
             except Exception as e:
                 self.send_json_response({"message": f"Giriş hatası: {str(e)}"}, status=500)
+                return
+
+        # ---------------------------------------------------------
+        # AUTH: Reset Password / Reclaim Account
+        # ---------------------------------------------------------
+        if path in ["/game/api/auth/reset_password", "/api/auth/reset_password", "/game/api/auth/claim_account"]:
+            try:
+                data = json.loads(body.decode("utf-8")) if body else {}
+                username = (data.get("username") or data.get("name") or data.get("nickname") or "").strip()
+                new_password = (data.get("password") or data.get("new_password") or "").strip()
+                if not username or len(username) < 3:
+                    self.send_json_response({"message": "Geçersiz kullanıcı adı (en az 3 karakter)."}, status=400)
+                    return
+                if not new_password or len(new_password) < 4:
+                    self.send_json_response({"message": "Şifre en az 4 karakter olmalıdır."}, status=400)
+                    return
+
+                users = load_users()
+                user_key = username.lower()
+                user_record = users.get(user_key)
+                if not user_record:
+                    # User does not exist yet: create brand new user
+                    new_identity = SPACETIME_SERVER_IDENTITY
+                    new_player_id = 10000 + len(users) + 1
+                    user_record = {
+                        "username": username,
+                        "password_hash": hash_password(new_password),
+                        "identity": new_identity,
+                        "player_id": new_player_id,
+                        "created_at": int(time.time())
+                    }
+                    users[user_key] = user_record
+                    save_users(users)
+                    create_starter_farm(username, new_identity, new_player_id)
+                else:
+                    # User exists: update password hash while keeping farm/inventory/levels intact
+                    user_record["password_hash"] = hash_password(new_password)
+                    save_users(users)
+
+                identity = user_record.get("identity", SPACETIME_SERVER_IDENTITY)
+                jwt_token = create_jwt_token(user_record["username"], identity)
+                db_manager.redis_set_session(jwt_token, user_record["username"])
+                self.log_message(f"🔄 [AUTH] Şifre güncellendi / hesap devralındı: {user_record['username']}")
+
+                auth_cookies = {
+                    "Set-Cookie": [
+                        f"active_user={user_record['username']}; Path=/; SameSite=Lax; Max-Age=2592000",
+                        f"auth_token={jwt_token}; Path=/; SameSite=Lax; Max-Age=2592000"
+                    ]
+                }
+                self.send_json_response({
+                    "idToken": jwt_token,
+                    "refreshToken": jwt_token,
+                    "expiresIn": 86400 * 30,
+                    "tokenType": "Bearer",
+                    "username": user_record["username"],
+                    "message": "Hesap şifresi başarıyla güncellendi ve giriş yapıldı!"
+                }, extra_headers=auth_cookies)
+                return
+            except Exception as e:
+                self.send_json_response({"message": f"İşlem hatası: {str(e)}"}, status=500)
                 return
 
         # ---------------------------------------------------------
@@ -1252,21 +1531,49 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                                         pc_row = pc_rows[0] if pc_rows else None
                                         serialized_pc = serialize_player_character_row(identity, pc_row)
 
+                                        ach_rows = user_save.get("achievement", [{}])[0].get("rows", [])
+                                        serialized_ach = [serialize_achievement_row(a, identity) for a in ach_rows]
+
                                         tables_data = [
                                             ("player", [serialized_player]),
-                                            ("player_character", [serialized_pc])
+                                            ("player_character", [serialized_pc]),
+                                            ("crop_config", PRE_SERIALIZED_CONFIGS.get("crop_config", [])),
+                                            ("tree_config", PRE_SERIALIZED_CONFIGS.get("tree_config", [])),
+                                            ("animal_config", PRE_SERIALIZED_CONFIGS.get("animal_config", [])),
+                                            ("decoration_config", PRE_SERIALIZED_CONFIGS.get("decoration_config", [])),
+                                            ("gold_wheel_reward", PRE_SERIALIZED_CONFIGS.get("gold_wheel_reward", [])),
+                                            ("money_wheel_reward", PRE_SERIALIZED_CONFIGS.get("money_wheel_reward", [])),
+                                            ("background_config", PRE_SERIALIZED_CONFIGS.get("background_config", [])),
+                                            ("achievement_config", PRE_SERIALIZED_CONFIGS.get("achievement_config", [])),
+                                        ]
+                                        if serialized_ach:
+                                            tables_data.append(("achievement", serialized_ach))
+
+                                        sub_applied = build_subscribe_applied(req_id, qid, tables_data)
+                                        send_ws_frame(client_sock, 2, sub_applied)
+                                        self.log_message(f"✅ [WEBSOCKET] SubscribeApplied (Kayıtlı Oyuncu: {nick}, 8 Konfig Tablosu Aktarıldı, qid: {qid_num}, req_id: {req_id_num}) iletildi")
+                                    else:
+                                        tables_data = [
+                                            ("crop_config", PRE_SERIALIZED_CONFIGS.get("crop_config", [])),
+                                            ("tree_config", PRE_SERIALIZED_CONFIGS.get("tree_config", [])),
+                                            ("animal_config", PRE_SERIALIZED_CONFIGS.get("animal_config", [])),
+                                            ("decoration_config", PRE_SERIALIZED_CONFIGS.get("decoration_config", [])),
+                                            ("gold_wheel_reward", PRE_SERIALIZED_CONFIGS.get("gold_wheel_reward", [])),
+                                            ("money_wheel_reward", PRE_SERIALIZED_CONFIGS.get("money_wheel_reward", [])),
+                                            ("background_config", PRE_SERIALIZED_CONFIGS.get("background_config", [])),
+                                            ("achievement_config", PRE_SERIALIZED_CONFIGS.get("achievement_config", [])),
                                         ]
                                         sub_applied = build_subscribe_applied(req_id, qid, tables_data)
                                         send_ws_frame(client_sock, 2, sub_applied)
-                                        self.log_message(f"✅ [WEBSOCKET] SubscribeApplied (Kayıtlı Oyuncu: {nick}, qid: {qid_num}, req_id: {req_id_num}) iletildi")
-                                    else:
-                                        sub_applied = bytes([0x00, 0x01]) + req_id + qid + bytes([0x00, 0x00, 0x00, 0x00])
-                                        send_ws_frame(client_sock, 2, sub_applied)
-                                        self.log_message(f"✅ [WEBSOCKET] SubscribeApplied (Boş/Yeni Kayıt, qid: {qid_num}, req_id: {req_id_num}, user: {active_user}) iletildi")
+                                        self.log_message(f"✅ [WEBSOCKET] SubscribeApplied (Yeni Kayıt, 8 Konfig Tablosu Aktarıldı, qid: {qid_num}, req_id: {req_id_num}, user: {active_user}) iletildi")
                                 else:
-                                    sub_applied = bytes([0x00, 0x01]) + req_id + qid + bytes([0x00, 0x00, 0x00, 0x00])
+                                    tables_data = []
+                                    if any("wheel" in q.lower() for q in queries):
+                                        tables_data.append(("gold_wheel_reward", PRE_SERIALIZED_CONFIGS.get("gold_wheel_reward", [])))
+                                        tables_data.append(("money_wheel_reward", PRE_SERIALIZED_CONFIGS.get("money_wheel_reward", [])))
+                                    sub_applied = build_subscribe_applied(req_id, qid, tables_data)
                                     send_ws_frame(client_sock, 2, sub_applied)
-                                    self.log_message(f"✅ [WEBSOCKET] SubscribeApplied (Diğer, qid: {qid_num}, req_id: {req_id_num}) iletildi")
+                                    self.log_message(f"✅ [WEBSOCKET] SubscribeApplied (Diğer, Tables: {len(tables_data)}, qid: {qid_num}, req_id: {req_id_num}) iletildi")
 
                             elif msg_tag == 1: # Unsubscribe
                                 req_id = payload[1:5] if len(payload) >= 5 else b"\x01\x00\x00\x00"
