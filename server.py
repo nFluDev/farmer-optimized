@@ -50,7 +50,10 @@ def load_accounts():
     if os.path.exists(ACCOUNTS_FILE):
         try:
             with open(ACCOUNTS_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
+                res = json.load(f)
+                if isinstance(res, list):
+                    return res
+                return []
         except Exception:
             return []
     return []
@@ -301,6 +304,15 @@ def make_background_row(bg_id, ident_bytes):
     b.extend(struct.pack('<Q', int(bg_id) + 1))          # 0: id (8)
     b.extend(ident_bytes)                                # 1: identity (32)
     b.extend(struct.pack('<B', int(bg_id)))              # 2: backgroundId (1)
+    return bytes(b)
+
+def make_global_config_row(active_season=0, active_event=0):
+    b = bytearray()
+    b.append(0) # 0: id (1)
+    b.append(int(active_season) & 0xFF) # 1: activeSeason (1)
+    b.append(int(active_event) & 0xFF)   # 2: activeEvent (1)
+    b.append(0) # 3: goldDiscountPercent (1)
+    b.extend(bytes([128, 230, 224, 223, 18, 96, 6, 0, 232, 3, 0, 0, 44, 1, 0, 0])) # 4..20: battlePassEnd, maxPassiveJobEnergy, maxPassiveFuel
     return bytes(b)
 
 def xp_for_level(level):
@@ -590,6 +602,49 @@ def make_player_full_row(ident_bytes, user_save, farm_size=None):
         background_id=user_save.get('background_id', 0)
     )
 
+def encode_bsatn_row_list(chunks, explicit_offsets=None):
+    """Encodes a list of byte chunks into SpacetimeDB BsatnRowList (RowSizeHint + byteArray)."""
+    pkt = bytearray()
+    if not chunks:
+        pkt.append(0x00) # RowSizeHint::FixedSize
+        pkt.extend(struct.pack('<H', 0))
+        pkt.extend(struct.pack('<I', 0))
+        return pkt
+
+    if explicit_offsets is not None:
+        raw_data = b''.join(chunks)
+        pkt.append(0x01) # RowSizeHint::RowOffsets
+        pkt.extend(struct.pack('<I', len(explicit_offsets)))
+        for off in explicit_offsets:
+            pkt.extend(struct.pack('<Q', off))
+        pkt.extend(struct.pack('<I', len(raw_data)))
+        pkt.extend(raw_data)
+        return pkt
+
+    lens = [len(c) for c in chunks]
+    if len(chunks) > 1 and len(set(lens)) > 1:
+        # Multiple rows with varying sizes: MUST use RowOffsets
+        pkt.append(0x01) # RowSizeHint::RowOffsets
+        pkt.extend(struct.pack('<I', len(chunks)))
+        off = 0
+        for c in chunks:
+            pkt.extend(struct.pack('<Q', off))
+            off += len(c)
+        total_len = sum(lens)
+        pkt.extend(struct.pack('<I', total_len))
+        for c in chunks:
+            pkt.extend(c)
+    else:
+        # Single row or all rows have identical length
+        row_len = lens[0] if chunks else 0
+        total_len = sum(lens)
+        pkt.append(0x00) # RowSizeHint::FixedSize
+        pkt.extend(struct.pack('<H', row_len))
+        pkt.extend(struct.pack('<I', total_len))
+        for c in chunks:
+            pkt.extend(c)
+    return pkt
+
 def build_tag4(tables):
     if not tables:
         return b''
@@ -598,17 +653,32 @@ def build_tag4(tables):
     pkt.append(0x04) # Tag 4 (TransactionUpdate)
 
     from collections import defaultdict
-    qs_map = defaultdict(lambda: defaultdict(lambda: {'row_len': 0, 'inserts': bytearray(), 'deletes': bytearray(), 'offsets': None}))
+    qs_map = defaultdict(lambda: defaultdict(lambda: {
+        'inserts': [],
+        'deletes': [],
+        'ins_offsets': None,
+        'del_offsets': None
+    }))
     for item in tables:
         if len(item) == 3:
             tname, row_len, insert_data = item
+            del_len = 0
             delete_data = b''
             offsets = None
         elif len(item) == 4:
             tname, row_len, insert_data, delete_data = item
+            del_len = len(delete_data) if delete_data else row_len
             offsets = None
+        elif len(item) == 5:
+            if isinstance(item[4], (list, tuple)):
+                tname, row_len, insert_data, delete_data, offsets = item
+                del_len = len(delete_data) if delete_data else row_len
+            else:
+                tname, row_len, insert_data, del_len, delete_data = item
+                offsets = None
         else:
-            tname, row_len, insert_data, delete_data, offsets = item
+            continue
+
         if tname == b'player_presence':
             target_qs = [1, 3]
         elif tname in (b'farm_tile', b'stall_animal'):
@@ -617,11 +687,23 @@ def build_tag4(tables):
             target_qs = [1]
         for qid in target_qs:
             entry = qs_map[qid][tname]
-            entry['row_len'] = row_len
-            entry['inserts'].extend(insert_data)
-            entry['deletes'].extend(delete_data)
             if offsets is not None:
-                entry['offsets'] = offsets
+                entry['ins_offsets'] = offsets
+                if insert_data:
+                    entry['inserts'].append(insert_data)
+            else:
+                if insert_data:
+                    if row_len > 0 and len(insert_data) > row_len and len(insert_data) % row_len == 0:
+                        for offset in range(0, len(insert_data), row_len):
+                            entry['inserts'].append(insert_data[offset:offset+row_len])
+                    else:
+                        entry['inserts'].append(insert_data)
+            if delete_data:
+                if del_len > 0 and len(delete_data) > del_len and len(delete_data) % del_len == 0:
+                    for offset in range(0, len(delete_data), del_len):
+                        entry['deletes'].append(delete_data[offset:offset+del_len])
+                else:
+                    entry['deletes'].append(delete_data)
 
     pkt.extend(struct.pack('<I', len(qs_map)))
     for qs_id in sorted(qs_map.keys()):
@@ -634,22 +716,9 @@ def build_tag4(tables):
             pkt.extend(struct.pack('<I', 1))
             pkt.append(0x00) # TableUpdateRows::PersistentTable
             # inserts:
-            if entry.get('offsets') is not None:
-                pkt.append(0x01) # RowSizeHint::RowOffsets
-                pkt.extend(struct.pack('<I', len(entry['offsets'])))
-                for off in entry['offsets']:
-                    pkt.extend(struct.pack('<Q', off))
-            else:
-                pkt.append(0x00) # RowSizeHint::FixedSize
-                pkt.extend(struct.pack('<H', entry['row_len']))
-            pkt.extend(struct.pack('<I', len(entry['inserts'])))
-            pkt.extend(entry['inserts'])
+            pkt.extend(encode_bsatn_row_list(entry['inserts'], entry['ins_offsets']))
             # deletes:
-            pkt.append(0x00) # RowSizeHint::FixedSize
-            pkt.extend(struct.pack('<H', entry['row_len']))
-            pkt.extend(struct.pack('<I', len(entry['deletes'])))
-            if entry['deletes']:
-                pkt.extend(entry['deletes'])
+            pkt.extend(encode_bsatn_row_list(entry['deletes'], entry['del_offsets']))
     return bytes(pkt)
 
 def build_tag6(req_id, tables=None):
@@ -669,18 +738,34 @@ def build_tag6(req_id, tables=None):
     pkt.extend(struct.pack('<I', 0)) # retValue: empty byteArray
 
     from collections import defaultdict
-    qs_map = defaultdict(lambda: defaultdict(lambda: {'ins_len': 0, 'del_len': 0, 'inserts': bytearray(), 'deletes': bytearray()}))
+    qs_map = defaultdict(lambda: defaultdict(lambda: {
+        'inserts': [],
+        'deletes': [],
+        'ins_offsets': None,
+        'del_offsets': None
+    }))
     for item in tables:
         if len(item) == 3:
             tname, ins_len, insert_data = item
             del_len = 0
             delete_data = b''
+            offsets = None
         elif len(item) == 4:
             tname, row_len, insert_data, delete_data = item
             ins_len = row_len
             del_len = len(delete_data) if delete_data else row_len
+            offsets = None
         elif len(item) == 5:
-            tname, ins_len, insert_data, del_len, delete_data = item
+            if isinstance(item[4], (list, tuple)):
+                tname, row_len, insert_data, delete_data, offsets = item
+                ins_len = row_len
+                del_len = len(delete_data) if delete_data else row_len
+            else:
+                tname, ins_len, insert_data, del_len, delete_data = item
+                offsets = None
+        else:
+            continue
+
         if tname == b'player_presence':
             target_qs = [1, 3]
         elif tname in (b'farm_tile', b'stall_animal'):
@@ -689,10 +774,23 @@ def build_tag6(req_id, tables=None):
             target_qs = [1]
         for qid in target_qs:
             entry = qs_map[qid][tname]
-            entry['ins_len'] = ins_len
-            entry['del_len'] = del_len
-            entry['inserts'].extend(insert_data)
-            entry['deletes'].extend(delete_data)
+            if offsets is not None:
+                entry['ins_offsets'] = offsets
+                if insert_data:
+                    entry['inserts'].append(insert_data)
+            else:
+                if insert_data:
+                    if ins_len > 0 and len(insert_data) > ins_len and len(insert_data) % ins_len == 0:
+                        for offset in range(0, len(insert_data), ins_len):
+                            entry['inserts'].append(insert_data[offset:offset+ins_len])
+                    else:
+                        entry['inserts'].append(insert_data)
+            if delete_data:
+                if del_len > 0 and len(delete_data) > del_len and len(delete_data) % del_len == 0:
+                    for offset in range(0, len(delete_data), del_len):
+                        entry['deletes'].append(delete_data[offset:offset+del_len])
+                else:
+                    entry['deletes'].append(delete_data)
 
     pkt.extend(struct.pack('<I', len(qs_map)))
     for qs_id in sorted(qs_map.keys()):
@@ -704,17 +802,10 @@ def build_tag6(req_id, tables=None):
             pkt.extend(struct.pack('<I', len(tname)) + tname)
             pkt.extend(struct.pack('<I', 1)) # TableUpdateRows vector length is always 1
             pkt.append(0x00) # TableUpdateRows::PersistentTable
-            # inserts:
-            pkt.append(0x00) # RowSizeHint::FixedSize
-            pkt.extend(struct.pack('<H', entry['ins_len'] if entry['inserts'] else 0))
-            pkt.extend(struct.pack('<I', len(entry['inserts'])))
-            pkt.extend(entry['inserts'])
-            # deletes:
-            pkt.append(0x00) # RowSizeHint::FixedSize
-            pkt.extend(struct.pack('<H', entry['del_len'] if entry['deletes'] else 0))
-            pkt.extend(struct.pack('<I', len(entry['deletes'])))
-            if entry['deletes']:
-                pkt.extend(entry['deletes'])
+            # serialize inserts
+            pkt.extend(encode_bsatn_row_list(entry['inserts'], entry['ins_offsets']))
+            # serialize deletes
+            pkt.extend(encode_bsatn_row_list(entry['deletes'], entry['del_offsets']))
 
     return bytes(pkt)
 
@@ -744,6 +835,15 @@ def get_user_template(username, money=2500, gold=20, xp=0, level=1, farm_size=32
         row_pos = dec.find(DEFAULT_PLAYER_IDENTITY_BYTES, pc_pos)
         if row_pos != -1 and character and len(character) == 20:
             dec[row_pos+32:row_pos+52] = bytes(character)
+
+    # Patch global_config in world template
+    gc_pos = dec.find(b'global_config\x00\x14\x00\x14\x00\x00\x00')
+    if gc_pos != -1:
+        row_pos = gc_pos + len(b'global_config\x00\x14\x00\x14\x00\x00\x00')
+        active_season = 1 if background_id == 1 else (2 if background_id == 2 else 0)
+        active_event = 1 if background_id == 1 else (7 if background_id == 2 else 0)
+        dec[row_pos + 1] = active_season
+        dec[row_pos + 2] = active_event
 
     return bytearray([0x01]) + brotli.compress(bytes(dec), quality=6)
 
@@ -999,185 +1099,203 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
 
         # 🌾 AUTH REGISTRATION: 100% Vanilla Farm Creation
         if norm_path.startswith('/api/auth/register') or norm_path.startswith('/auth/register'):
-            content_length = int(self.headers.get('Content-Length', 0))
-            body = self.rfile.read(content_length) if content_length > 0 else b'{}'
             try:
-                payload = json.loads(body.decode('utf-8'))
-            except Exception:
-                payload = {}
-            username = (payload.get('username') or payload.get('email') or payload.get('name') or '').strip()
-            if '@' in username:
-                username = username.split('@')[0]
-            password = payload.get('password') or ''
-            if not username or not password:
-                resp_bytes = json.dumps({"status": "error", "message": "Kullanıcı adı ve şifre zorunludur."}).encode('utf-8')
-                self.send_response(400)
+                content_length = int(self.headers.get('Content-Length', 0))
+                body = self.rfile.read(content_length) if content_length > 0 else b'{}'
+                try:
+                    payload = json.loads(body.decode('utf-8'))
+                except Exception:
+                    payload = {}
+                username = (payload.get('username') or payload.get('email') or payload.get('name') or '').strip()
+                if '@' in username:
+                    username = username.split('@')[0]
+                password = payload.get('password') or ''
+                if not username or not password:
+                    resp_bytes = json.dumps({"status": "error", "message": "Kullanıcı adı ve şifre zorunludur."}).encode('utf-8')
+                    self.send_response(400)
+                    self.send_header('Content-Type', 'application/json; charset=utf-8')
+                    self.send_header('Content-Length', str(len(resp_bytes)))
+                    self.end_headers()
+                    self.wfile.write(resp_bytes)
+                    return
+
+                users = load_users()
+                save_path = os.path.join(OFFLINE_DIR, f"savegame_{username}.json")
+                lower_path = os.path.join(OFFLINE_DIR, f"savegame_{username.lower()}.json")
+                if username.lower() in users or os.path.exists(save_path) or os.path.exists(lower_path):
+                    resp_bytes = json.dumps({"status": "error", "message": "Bu kullanıcı adı zaten alınmış. Lütfen 'Giriş Yap' sekmesini kullanın."}).encode('utf-8')
+                    self.send_response(400)
+                    self.send_header('Content-Type', 'application/json; charset=utf-8')
+                    self.send_header('Content-Length', str(len(resp_bytes)))
+                    self.end_headers()
+                    self.wfile.write(resp_bytes)
+                    return
+
+                ident = "0xc200" + secrets.token_hex(30)
+                now = int(time.time())
+
+                # 100% Vanilla Starter Save
+                save_data = load_user_save(username)
+                save_data["password"] = password
+                save_user_save(save_data, username)
+
+                # Store in accounts
+                LAST_LOGGED_IN_USER = username
+                accs = load_accounts()
+                for a in accs:
+                    a['isDefault'] = False
+                accs.append({
+                    "username": username,
+                    "password": password,
+                    "isDefault": True,
+                    "addedAt": save_data["created_at"]
+                })
+                save_accounts(accs)
+
+                # Store in users.json
+                users[username.lower()] = {
+                    "username": username,
+                    "password": password,
+                    "identity": ident,
+                    "createdAt": save_data["created_at"]
+                }
+                save_users(users)
+
+                header_b64 = base64.urlsafe_b64encode(b'{"typ":"JWT","alg":"HS256"}').decode('utf-8').rstrip('=')
+                jwt_payload = {"sub": ident, "name": username, "iat": now, "exp": now + 86400}
+                payload_b64 = base64.urlsafe_b64encode(json.dumps(jwt_payload).encode('utf-8')).decode('utf-8').rstrip('=')
+                sig = base64.urlsafe_b64encode(hashlib.sha256(f"{header_b64}.{payload_b64}".encode('utf-8')).digest()).decode('utf-8').rstrip('=')
+                id_token = f"{header_b64}.{payload_b64}.{sig}"
+                WS_TOKEN_TO_USER[id_token] = username
+                db_manager.db_set_session(id_token, username)
+
+                res = {
+                    "status": "ok",
+                    "idToken": id_token,
+                    "refreshToken": secrets.token_urlsafe(32),
+                    "expiresIn": 86400,
+                    "username": username,
+                    "identity": ident
+                }
+                resp_bytes = json.dumps(res).encode('utf-8')
+                self.log_message(f"🌾 [KAYIT TAMAMLANDI] Yeni vanilla çiftlik oluşturuldu: {username} (Seviye 1, 2.500 Para, 20 Altın, 18 Tarla/Obje)")
+                self.send_response(200)
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
                 self.send_header('Content-Length', str(len(resp_bytes)))
                 self.end_headers()
                 self.wfile.write(resp_bytes)
                 return
-
-            users = load_users()
-            save_path = os.path.join(OFFLINE_DIR, f"savegame_{username}.json")
-            lower_path = os.path.join(OFFLINE_DIR, f"savegame_{username.lower()}.json")
-            if username.lower() in users or os.path.exists(save_path) or os.path.exists(lower_path):
-                resp_bytes = json.dumps({"status": "error", "message": "Bu kullanıcı adı zaten alınmış. Lütfen 'Giriş Yap' sekmesini kullanın."}).encode('utf-8')
-                self.send_response(400)
+            except Exception as e:
+                resp_bytes = json.dumps({"status": "error", "message": f"Kayıt işlemi başarısız: {str(e)}"}).encode('utf-8')
+                self.send_response(500)
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
                 self.send_header('Content-Length', str(len(resp_bytes)))
                 self.end_headers()
                 self.wfile.write(resp_bytes)
                 return
-
-            ident = "0xc200" + secrets.token_hex(30)
-            now = int(time.time())
-
-            # 100% Vanilla Starter Save
-            save_data = load_user_save(username)
-            save_data["password"] = password
-            save_user_save(save_data, username)
-
-            # Store in accounts
-            LAST_LOGGED_IN_USER = username
-            accs = load_accounts()
-            for a in accs:
-                a['isDefault'] = False
-            accs.append({
-                "username": username,
-                "password": password,
-                "isDefault": True,
-                "addedAt": save_data["created_at"]
-            })
-            save_accounts(accs)
-
-            # Store in users.json
-            users[username.lower()] = {
-                "username": username,
-                "password": password,
-                "identity": ident,
-                "createdAt": save_data["created_at"]
-            }
-            save_users(users)
-
-            header_b64 = base64.urlsafe_b64encode(b'{"typ":"JWT","alg":"HS256"}').decode('utf-8').rstrip('=')
-            jwt_payload = {"sub": ident, "name": username, "iat": now, "exp": now + 86400}
-            payload_b64 = base64.urlsafe_b64encode(json.dumps(jwt_payload).encode('utf-8')).decode('utf-8').rstrip('=')
-            sig = base64.urlsafe_b64encode(hashlib.sha256(f"{header_b64}.{payload_b64}".encode('utf-8')).digest()).decode('utf-8').rstrip('=')
-            id_token = f"{header_b64}.{payload_b64}.{sig}"
-            WS_TOKEN_TO_USER[id_token] = username
-            db_manager.db_set_session(id_token, username)
-
-            res = {
-                "status": "ok",
-                "idToken": id_token,
-                "refreshToken": secrets.token_urlsafe(32),
-                "expiresIn": 86400,
-                "username": username,
-                "identity": ident
-            }
-            resp_bytes = json.dumps(res).encode('utf-8')
-            self.log_message(f"🌾 [KAYIT TAMAMLANDI] Yeni vanilla çiftlik oluşturuldu: {username} (Seviye 1, 2.500 Para, 20 Altın, 18 Tarla/Obje)")
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json; charset=utf-8')
-            self.send_header('Content-Length', str(len(resp_bytes)))
-            self.end_headers()
-            self.wfile.write(resp_bytes)
-            return
 
         # 🌾 AUTH LOGIN for Private Server
         if norm_path.startswith('/api/auth/login') or norm_path.startswith('/auth/login'):
-            content_length = int(self.headers.get('Content-Length', 0))
-            body = self.rfile.read(content_length) if content_length > 0 else b'{}'
             try:
-                payload = json.loads(body.decode('utf-8'))
-            except Exception:
-                payload = {}
-            username = (payload.get('username') or payload.get('name') or '').strip()
-            if '@' in username:
-                username = username.split('@')[0]
-            password = payload.get('password') or ''
-            if not username or not password:
-                resp_bytes = json.dumps({"status": "error", "message": "Kullanıcı adı ve şifre zorunludur."}).encode('utf-8')
-                self.send_response(400)
+                content_length = int(self.headers.get('Content-Length', 0))
+                body = self.rfile.read(content_length) if content_length > 0 else b'{}'
+                try:
+                    payload = json.loads(body.decode('utf-8'))
+                except Exception:
+                    payload = {}
+                username = (payload.get('username') or payload.get('name') or '').strip()
+                if '@' in username:
+                    username = username.split('@')[0]
+                password = payload.get('password') or ''
+                if not username or not password:
+                    resp_bytes = json.dumps({"status": "error", "message": "Kullanıcı adı ve şifre zorunludur."}).encode('utf-8')
+                    self.send_response(400)
+                    self.send_header('Content-Type', 'application/json; charset=utf-8')
+                    self.send_header('Content-Length', str(len(resp_bytes)))
+                    self.end_headers()
+                    self.wfile.write(resp_bytes)
+                    return
+
+                users = load_users()
+                u_entry = users.get(username.lower())
+                if not u_entry:
+                    save_path = os.path.join(OFFLINE_DIR, f"savegame_{username}.json")
+                    lower_path = os.path.join(OFFLINE_DIR, f"savegame_{username.lower()}.json")
+                    chosen_path = save_path if os.path.exists(save_path) else (lower_path if os.path.exists(lower_path) else None)
+                    if chosen_path:
+                        try:
+                            with open(chosen_path, "r", encoding="utf-8") as f:
+                                sdata = json.load(f)
+                            saved_pw = sdata.get("password")
+                            if not saved_pw or saved_pw == password:
+                                ident = sdata.get("owner_id") or ("0xc200" + secrets.token_hex(30))
+                                u_entry = {
+                                    "username": sdata.get("username", username),
+                                    "password": password,
+                                    "identity": ident,
+                                    "createdAt": sdata.get("created_at", time.strftime("%Y-%m-%d %H:%M:%S"))
+                                }
+                                users[username.lower()] = u_entry
+                                save_users(users)
+                        except Exception:
+                            pass
+
+                if not u_entry:
+                    resp_bytes = json.dumps({"status": "error", "message": "Kullanıcı bulunamadı. Lütfen kayıt olun."}).encode('utf-8')
+                    self.send_response(401)
+                    self.send_header('Content-Type', 'application/json; charset=utf-8')
+                    self.send_header('Content-Length', str(len(resp_bytes)))
+                    self.end_headers()
+                    self.wfile.write(resp_bytes)
+                    return
+
+                if u_entry.get('password') and u_entry.get('password') != password:
+                    resp_bytes = json.dumps({"status": "error", "message": "Hatalı şifre."}).encode('utf-8')
+                    self.send_response(401)
+                    self.send_header('Content-Type', 'application/json; charset=utf-8')
+                    self.send_header('Content-Length', str(len(resp_bytes)))
+                    self.end_headers()
+                    self.wfile.write(resp_bytes)
+                    return
+
+                LAST_LOGGED_IN_USER = u_entry['username']
+                accs = load_accounts()
+                for a in accs:
+                    a['isDefault'] = (a.get('username', '').lower() == u_entry['username'].lower())
+                save_accounts(accs)
+                now = int(time.time())
+                ident = u_entry.get('identity', "0xc200" + secrets.token_hex(30))
+                header_b64 = base64.urlsafe_b64encode(b'{"typ":"JWT","alg":"HS256"}').decode('utf-8').rstrip('=')
+                jwt_payload = {"sub": ident, "name": u_entry['username'], "iat": now, "exp": now + 86400}
+                payload_b64 = base64.urlsafe_b64encode(json.dumps(jwt_payload).encode('utf-8')).decode('utf-8').rstrip('=')
+                sig = base64.urlsafe_b64encode(hashlib.sha256(f"{header_b64}.{payload_b64}".encode('utf-8')).digest()).decode('utf-8').rstrip('=')
+                id_token = f"{header_b64}.{payload_b64}.{sig}"
+                WS_TOKEN_TO_USER[id_token] = u_entry['username']
+                db_manager.db_set_session(id_token, u_entry['username'])
+                res = {
+                    "status": "ok",
+                    "idToken": id_token,
+                    "refreshToken": secrets.token_urlsafe(32),
+                    "expiresIn": 86400,
+                    "username": u_entry['username'],
+                    "identity": ident
+                }
+                resp_bytes = json.dumps(res).encode('utf-8')
+                self.log_message(f"🌾 [GİRİŞ BAŞARILI] {u_entry['username']} sunucuya bağlandı")
+                self.send_response(200)
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
                 self.send_header('Content-Length', str(len(resp_bytes)))
                 self.end_headers()
                 self.wfile.write(resp_bytes)
                 return
-
-            users = load_users()
-            u_entry = users.get(username.lower())
-            if not u_entry:
-                save_path = os.path.join(OFFLINE_DIR, f"savegame_{username}.json")
-                lower_path = os.path.join(OFFLINE_DIR, f"savegame_{username.lower()}.json")
-                chosen_path = save_path if os.path.exists(save_path) else (lower_path if os.path.exists(lower_path) else None)
-                if chosen_path:
-                    try:
-                        with open(chosen_path, "r", encoding="utf-8") as f:
-                            sdata = json.load(f)
-                        saved_pw = sdata.get("password")
-                        if not saved_pw or saved_pw == password:
-                            ident = sdata.get("owner_id") or ("0xc200" + secrets.token_hex(30))
-                            u_entry = {
-                                "username": sdata.get("username", username),
-                                "password": password,
-                                "identity": ident,
-                                "createdAt": sdata.get("created_at", time.strftime("%Y-%m-%d %H:%M:%S"))
-                            }
-                            users[username.lower()] = u_entry
-                            save_users(users)
-                    except Exception:
-                        pass
-
-            if not u_entry:
-                resp_bytes = json.dumps({"status": "error", "message": "Kullanıcı bulunamadı. Lütfen kayıt olun."}).encode('utf-8')
-                self.send_response(401)
+            except Exception as e:
+                resp_bytes = json.dumps({"status": "error", "message": f"Giriş işlemi başarısız: {str(e)}"}).encode('utf-8')
+                self.send_response(500)
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
                 self.send_header('Content-Length', str(len(resp_bytes)))
                 self.end_headers()
                 self.wfile.write(resp_bytes)
                 return
-
-            if u_entry.get('password') and u_entry.get('password') != password:
-                resp_bytes = json.dumps({"status": "error", "message": "Hatalı şifre."}).encode('utf-8')
-                self.send_response(401)
-                self.send_header('Content-Type', 'application/json; charset=utf-8')
-                self.send_header('Content-Length', str(len(resp_bytes)))
-                self.end_headers()
-                self.wfile.write(resp_bytes)
-                return
-
-            LAST_LOGGED_IN_USER = u_entry['username']
-            accs = load_accounts()
-            for a in accs:
-                a['isDefault'] = (a.get('username', '').lower() == u_entry['username'].lower())
-            save_accounts(accs)
-            now = int(time.time())
-            ident = u_entry.get('identity', "0xc200" + secrets.token_hex(30))
-            header_b64 = base64.urlsafe_b64encode(b'{"typ":"JWT","alg":"HS256"}').decode('utf-8').rstrip('=')
-            jwt_payload = {"sub": ident, "name": u_entry['username'], "iat": now, "exp": now + 86400}
-            payload_b64 = base64.urlsafe_b64encode(json.dumps(jwt_payload).encode('utf-8')).decode('utf-8').rstrip('=')
-            sig = base64.urlsafe_b64encode(hashlib.sha256(f"{header_b64}.{payload_b64}".encode('utf-8')).digest()).decode('utf-8').rstrip('=')
-            id_token = f"{header_b64}.{payload_b64}.{sig}"
-            WS_TOKEN_TO_USER[id_token] = u_entry['username']
-            db_manager.db_set_session(id_token, u_entry['username'])
-            res = {
-                "status": "ok",
-                "idToken": id_token,
-                "refreshToken": secrets.token_urlsafe(32),
-                "expiresIn": 86400,
-                "username": u_entry['username'],
-                "identity": ident
-            }
-            resp_bytes = json.dumps(res).encode('utf-8')
-            self.log_message(f"🌾 [GİRİŞ BAŞARILI] {u_entry['username']} sunucuya bağlandı")
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json; charset=utf-8')
-            self.send_header('Content-Length', str(len(resp_bytes)))
-            self.end_headers()
-            self.wfile.write(resp_bytes)
-            return
 
         # Offline Backup API
         if norm_path.startswith('/api/offline/backup'):
@@ -2458,12 +2576,23 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             if 1 not in owned: owned.append(1)
                             if bg_id in owned or bg_id <= 1:
                                 old_player = make_player_full_row(ident_bytes, user_save)
+                                old_bg = user_save.get('background_id', 0)
                                 user_save['background_id'] = bg_id
                                 save_user_save(user_save, username)
                                 new_player = make_player_full_row(ident_bytes, user_save)
-                                self.log_message(f"🎨 Arka Plan Seçildi: ID {bg_id}")
+
+                                old_season = 1 if old_bg == 1 else (2 if old_bg == 2 else 0)
+                                old_event = 1 if old_bg == 1 else (7 if old_bg == 2 else 0)
+                                new_season = 1 if bg_id == 1 else (2 if bg_id == 2 else 0)
+                                new_event = 1 if bg_id == 1 else (7 if bg_id == 2 else 0)
+
+                                old_gc = make_global_config_row(old_season, old_event)
+                                new_gc = make_global_config_row(new_season, new_event)
+
+                                self.log_message(f"🎨 Arka Plan Seçildi: ID {bg_id} (Season: {new_season}, Event: {new_event})")
                                 tag6_pkt = build_tag6(req_id, [
-                                    (b'player', len(new_player), new_player, old_player)
+                                    (b'player', len(new_player), new_player, old_player),
+                                    (b'global_config', 20, new_gc, old_gc)
                                 ])
                                 safe_send(pack_ws_frame(tag6_pkt))
                                 continue
@@ -2725,7 +2854,13 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                     # 🏬 MARKETPLACE REDUCERS
                     if rname == 'join_marketplace':
                         self.log_message(f"🏬 [PAZAR] Pazara gidildi: {username}")
-                        tag6_pkt = build_tag6(req_id, [])
+                        cur_bg = user_save.get('background_id', 0)
+                        cur_season = 1 if cur_bg == 1 else (2 if cur_bg == 2 else 0)
+                        cur_event = 1 if cur_bg == 1 else (7 if cur_bg == 2 else 0)
+                        gc_row = make_global_config_row(cur_season, cur_event)
+                        tag6_pkt = build_tag6(req_id, [
+                            (b'global_config', 20, gc_row, gc_row)
+                        ])
                         safe_send(pack_ws_frame(tag6_pkt))
                         continue
 

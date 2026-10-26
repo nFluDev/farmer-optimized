@@ -151,11 +151,11 @@ def init_db():
                         executed_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
                     );
                 """)
-                cur.execute("SELECT 1 FROM system_migrations WHERE migration_name = 'prod_release_clean_v5';")
+                cur.execute("SELECT 1 FROM system_migrations WHERE migration_name = 'prod_release_clean_v6';")
                 if not cur.fetchone():
                     sys.stdout.write("🧹 [Production Reset] Eski test kullanıcıları ve kayıtları temizleniyor...\n")
                     cur.execute("TRUNCATE TABLE users, player_saves;")
-                    cur.execute("INSERT INTO system_migrations (migration_name) VALUES ('prod_release_clean_v5') ON CONFLICT DO NOTHING;")
+                    cur.execute("INSERT INTO system_migrations (migration_name) VALUES ('prod_release_clean_v6') ON CONFLICT DO NOTHING;")
                     conn.commit()
                     sys.stdout.write("✨ [Production Reset] PostgreSQL kullanıcı ve kayıt tabloları sıfırlandı!\n")
             sys.stdout.write("✅ [PostgreSQL] Bağlantı başarılı ve tablolar hazır!\n")
@@ -170,9 +170,9 @@ def init_db():
     if r:
         sys.stdout.write("⚡ [Redis] Bağlantı başarılı! Hızlı oturum ve veri önbelleği aktif.\n")
         try:
-            if not r.get("farmer:system:prod_release_clean_v5"):
+            if not r.get("farmer:system:prod_release_clean_v6"):
                 r.flushdb()
-                r.set("farmer:system:prod_release_clean_v5", "done")
+                r.set("farmer:system:prod_release_clean_v6", "done")
                 sys.stdout.write("🧹 [Production Reset] Redis önbelleği ve eski oturumlar temizlendi!\n")
         except Exception as re:
             sys.stdout.write(f"⚠️ [Redis Flush Error] {re}\n")
