@@ -1270,34 +1270,7 @@
       el.addEventListener('click', (e) => e.stopPropagation());
     });
 
-    // ========================================================
-    // 1. LIVE PERFORMANCE HUD (FPS & PING)
-    // ========================================================
-    let frames = 0;
-    let lastTime = performance.now();
-    const fpsBadge = document.getElementById('fps-counter');
-    function calculateFPS(now) {
-      frames++;
-      if (now - lastTime >= 1000) {
-        const fps = Math.round((frames * 1000) / (now - lastTime));
-        fpsBadge.textContent = `${fps} FPS`;
-        if (fps < 30) {
-          fpsBadge.style.color = '#ff6b6b';
-          fpsBadge.style.borderColor = 'rgba(255, 107, 107, 0.4)';
-        } else if (fps < 50) {
-          fpsBadge.style.color = '#f1c40f';
-          fpsBadge.style.borderColor = 'rgba(241, 196, 15, 0.4)';
-        } else {
-          fpsBadge.style.color = '#8be44a';
-          fpsBadge.style.borderColor = 'rgba(139, 228, 74, 0.3)';
-        }
-        frames = 0;
-        lastTime = now;
-      }
-      requestAnimationFrame(calculateFPS);
-    }
-    requestAnimationFrame(calculateFPS);
-
+    // 1. TELEMETRY STUBS
     window.GameTelemetry = {
       loaderProgress: () => {},
       loaderReady: () => {},
@@ -2011,32 +1984,19 @@
     });
 
     // ========================================================
-    // 10. AFK KORUYUCU & CANLI PİNG ÖLÇÜCÜ
+    // 10. AFK KORUYUCU & SUNUCU CANLILIK KONTROLÜ
     // ========================================================
-    const pingBadge = document.getElementById('ping-badge');
-    async function checkPingAndKeepAlive() {
-      const t0 = performance.now();
+    async function checkKeepAlive() {
       try {
-        // Query crop_config table to keep connection active and measure latency
-        const resp = await fetch('/game/spacetimedb/v1/database/ventrue-farmer-db/sql', {
+        await fetch('/game/spacetimedb/v1/database/ventrue-farmer-db/sql', {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain' },
           body: 'SELECT crop_id FROM crop_config LIMIT 1'
         });
-        const latency = Math.round(performance.now() - t0);
-        if (resp.ok) {
-          pingBadge.textContent = `⚡ ${latency}ms`;
-          pingBadge.style.color = latency < 60 ? '#8be44a' : latency < 120 ? '#f1c40f' : '#ff6b6b';
-        } else {
-          pingBadge.textContent = `⚡ ${latency}ms`;
-        }
-      } catch(e) {
-        pingBadge.textContent = '⚡ Offline';
-        pingBadge.style.color = '#ff6b6b';
-      }
+      } catch(e) {}
     }
-    setInterval(checkPingAndKeepAlive, 35000);
-    checkPingAndKeepAlive();
+    setInterval(checkKeepAlive, 45000);
+    checkKeepAlive();
 
     // ========================================================
     // 11. MULTI-ACCOUNT SWITCHER & REMEMBER LOGIN
