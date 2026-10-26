@@ -1,1 +1,15 @@
-[]
+[
+  {
+    "username": "tst",
+    "password": "tst",
+    "isDefault": true,
+    "addedAt": "2026-10-26 18:33:59"
+  }
+],
+  {
+    "username": "Noxaren",
+    "password": "Stann5192",
+    "isDefault": false,
+    "addedAt": "2026-10-26 18:33:59"
+  }
+]
