@@ -277,7 +277,7 @@ def db_load_farm(username):
     if conn:
         try:
             with conn.cursor() as cur:
-                cur.execute("SELECT data FROM player_saves WHERE LOWER(username) = LOWER(%s);", (username,))
+                cur.execute("SELECT data FROM player_saves WHERE LOWER(username) = LOWER(%s) OR LOWER(username) = LOWER(%s);", (clean_user, username))
                 row = cur.fetchone()
                 if row and row[0]:
                     return row[0]
@@ -293,15 +293,16 @@ def db_load_farm(username):
         except Exception:
             pass
 
-    # Fallback to savegame.json or noxaren.json
-    for fb in ["savegame.json", "saves/noxaren.json", "savegame_Noxaren.json"]:
-        fb_path = os.path.join(OFFLINE_DIR, fb)
-        if os.path.exists(fb_path):
-            try:
-                with open(fb_path, "r", encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception:
-                pass
+    # Fallback to savegame.json or noxaren.json ONLY for Noxaren
+    if clean_user == "noxaren":
+        for fb in ["savegame.json", "saves/noxaren.json", "savegame_Noxaren.json"]:
+            fb_path = os.path.join(OFFLINE_DIR, fb)
+            if os.path.exists(fb_path):
+                try:
+                    with open(fb_path, "r", encoding="utf-8") as f:
+                        return json.load(f)
+                except Exception:
+                    pass
 
     return None
 
@@ -337,7 +338,7 @@ def db_save_farm(username, farm_data):
                         identity = EXCLUDED.identity,
                         data = EXCLUDED.data,
                         updated_at = NOW();
-                """, (nick if nick else username, identity, Json(farm_data)))
+                """, (clean_user, identity, Json(farm_data)))
         except Exception as e:
             sys.stdout.write(f"⚠️ [PostgreSQL Save Farm Error] {e}\n")
 

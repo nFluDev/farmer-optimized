@@ -212,16 +212,6 @@
 
       const origSend = XMLHttpRequest.prototype.send;
       XMLHttpRequest.prototype.send = function(body) {
-        if (this.__farmerUrl && (this.__farmerUrl.includes('auth/login') || this.__farmerUrl.includes('api/auth')) && body) {
-          try {
-            const payload = JSON.parse(body);
-            if (payload && (payload.username || payload.name)) {
-              if (window.__captureLoginAccount) {
-                window.__captureLoginAccount(payload.username || payload.name, payload.password || '');
-              }
-            }
-          } catch(e) {}
-        }
         return origSend.call(this, body);
       };
 
@@ -258,18 +248,6 @@
         if (init && init.headers) {
           const auth = init.headers.Authorization || init.headers.authorization;
           if (auth) window.__gameAuthToken = auth;
-        }
-        // Capture login credentials automatically
-        if (typeof resource === 'string' && (resource.includes('auth/login') || resource.includes('api/auth')) && init && init.body) {
-          try {
-            const payload = JSON.parse(init.body);
-            if (payload && (payload.username || payload.name)) {
-              const uname = payload.username || payload.name;
-              if (window.__captureLoginAccount) {
-                window.__captureLoginAccount(uname, payload.password || '');
-              }
-            }
-          } catch(e) {}
         }
         return origFetch.call(this, resource, init);
       };
@@ -2500,6 +2478,11 @@
             updateHudAccountBadge();
             showToast(`🌾 Giriş Yapıldı: ${def.username}`);
           }
+        } else {
+          // If server rejects auto-login (e.g. changed password or non-existent user), clear session and show modal
+          localStorage.removeItem('vp_website_session');
+          if (typeof renderAccounts === 'function') renderAccounts();
+          if (accountModal) accountModal.classList.add('active');
         }
       } catch(e) {
         console.warn('Otomatik giriş denemesi:', e);

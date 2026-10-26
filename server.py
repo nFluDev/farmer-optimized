@@ -135,70 +135,69 @@ def get_user_save_path(username):
 
 def create_starter_farm(username, identity, player_id):
     """Create a brand new starter farm for a registered user (Normal vanilla start)."""
-    template_file = os.path.join(OFFLINE_DIR, "savegame.json")
-    if os.path.exists(template_file):
-        try:
-            with open(template_file, "r", encoding="utf-8") as f:
-                template = json.load(f)
-        except Exception:
-            template = None
-    else:
-        template = None
+    now_micros = int(time.time() * 1_000_000)
+    now_millis = int(time.time() * 1_000)
 
-    if not template:
-        template = {
-            "nickname": username,
-            "identity": identity,
-            "saved_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
-            "player": [{"schema": {"elements": []}, "rows": [[identity, player_id, username, 2500, 20, 0, 1, False, 1, 20, 1, False, True, 0, 0, 0, 7, [int(time.time()*1e6)], [int(time.time()*1e6)], True]]}],
-            "player_character": [{"schema": {"elements": []}, "rows": []}],
-            "farm_tile": [{"schema": {"elements": []}, "rows": []}],
-            "stall_animal": [{"schema": {"elements": []}, "rows": []}],
-            "achievement": [{"schema": {"elements": []}, "rows": []}]
-        }
+    # 6 classic Goodgame Farmer starter plots (3 wheat seeded, 3 plowed)
+    starter_tiles = [
+        # [id, [identity], row, col, object_id, object_type, rotation, finish_time, fertilizer_state, crop_id, field_state, expansion_level, has_magic_dust, additional_data, size_row, size_col]
+        [player_id * 1000 + 0, [identity], 26, 6, 1, [0, []], 0, now_millis + 1800000, [0, []], 1017, [2, []], 0, False, "", 1, 1],
+        [player_id * 1000 + 1, [identity], 2, 10, 1, [0, []], 0, now_millis + 1800000, [0, []], 1017, [2, []], 0, False, "", 1, 1],
+        [player_id * 1000 + 2, [identity], 10, 6, 1, [0, []], 0, now_millis + 1800000, [0, []], 1017, [2, []], 0, False, "", 1, 1],
+        [player_id * 1000 + 3, [identity], 2, 14, 1, [0, []], 0, 0, [0, []], 0, [1, []], 0, False, "", 1, 1],
+        [player_id * 1000 + 4, [identity], 2, 18, 1, [0, []], 0, 0, [0, []], 0, [1, []], 0, False, "", 1, 1],
+        [player_id * 1000 + 5, [identity], 2, 22, 1, [0, []], 0, 0, [0, []], 0, [1, []], 0, False, "", 1, 1],
+    ]
 
-    save = copy.deepcopy(template)
-    save["nickname"] = username
-    save["identity"] = identity
-    save["saved_at"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
-
-    # Update player row (Normal vanilla start: 2,500 Cash, 20 Gold, Level 1, 0 XP)
-    if "player" in save and save["player"] and "rows" in save["player"][0]:
-        p_row = save["player"][0]["rows"][0]
-        p_row[0] = [identity]
-        p_row[1] = player_id
-        p_row[2] = username
-        p_row[3] = 2500  # 2,500 Para
-        p_row[4] = 20    # 20 Altın
-        p_row[5] = 0     # 0 XP
-        p_row[6] = 1     # 1. Seviye
-        p_row[8] = 1     # 1. Seviye Unvan
-        p_row[9] = 20    # Normal çiftlik alanı (20 tarla)
-        p_row[19] = True # tutorial_done
-
-    # Update character
-    if "player_character" in save and save["player_character"]:
-        for row in save["player_character"][0].get("rows", []):
-            row[0] = [identity]
-            row[1] = player_id
-
-    # Update tiles (Normal start: first 6 starter plots unlocked)
-    if "farm_tile" in save and save["farm_tile"]:
-        starter_tiles = save["farm_tile"][0].get("rows", [])[:6]
-        for idx, row in enumerate(starter_tiles):
-            row[0] = player_id * 1000 + idx
-            row[1] = [identity]
-        save["farm_tile"][0]["rows"] = starter_tiles
-
-    # Update achievements
-    if "achievement" in save and save["achievement"]:
-        for row in save["achievement"][0].get("rows", []):
-            if len(row) > 1:
-                row[1] = [identity]
+    save = {
+        "nickname": username,
+        "identity": identity,
+        "saved_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
+        "player": [{
+            "schema": {"elements": []},
+            "rows": [[
+                [identity], player_id, username,
+                2500,  # money (2,500 Para)
+                20,    # gold (20 Altın)
+                0,     # xp (0 XP)
+                1,     # level (1)
+                False, # online
+                1,     # rank (1)
+                20,    # farm_size (20 tarla sınırı)
+                1,     # background_id (1)
+                False, # has_bought_gold
+                True,  # status_visible
+                0,     # friend_count
+                0,     # gifts_sent
+                0,     # gifts_received
+                7,     # language (7 = TR)
+                [now_micros], # last_seen_at
+                [now_micros], # created_at
+                True   # tutorial_done
+            ]]
+        }],
+        "player_character": [{
+            "schema": {"elements": []},
+            "rows": [[
+                [identity], [0, []], 0, 2000, 0, 3000, 0, 4000, 0, 5000, 0, 6000, 0, 7000, 0
+            ]]
+        }],
+        "farm_tile": [{
+            "schema": {"elements": []},
+            "rows": starter_tiles
+        }],
+        "stall_animal": [{
+            "schema": {"elements": []},
+            "rows": []
+        }],
+        "achievement": [{
+            "schema": {"elements": []},
+            "rows": []
+        }]
+    }
 
     # Save to database (PostgreSQL) and disk
     save_user_farm(username, save)
-    
     return save
 
 def load_user_farm(username):
@@ -349,28 +348,152 @@ def serialize_player_row(identity_hex, player_id, nickname, money, gold, xp, lev
     row.extend(struct.pack("<?", True))      # 1 byte tutorial_done (Bool)
     return bytes(row)
 
-def serialize_player_character_row(identity_hex):
-    """Serialize a default player_character row into SpacetimeDB v2 BSATN binary format."""
+def serialize_player_character_row(identity_hex, character_row=None):
+    """Serialize a player_character row into SpacetimeDB v2 BSATN binary format."""
     clean_id = (identity_hex[2:] if identity_hex.startswith("0x") else identity_hex).lower().ljust(64, '0')[:64]
     id_bytes = bytes.fromhex(clean_id)[::-1]
     
+    gender_id = 0
+    gender_var = 0
+    skin_id = 2000
+    skin_var = 0
+    hat_id = 3000
+    hat_var = 0
+    hair_id = 4000
+    hair_var = 0
+    tshirt_id = 5000
+    tshirt_var = 0
+    pants_id = 6000
+    pants_var = 0
+    shoe_id = 7000
+    shoe_var = 0
+
+    if character_row and len(character_row) >= 15:
+        try:
+            g_val = character_row[1]
+            gender_id = int(g_val[0]) if isinstance(g_val, list) else int(g_val)
+            gender_var = int(character_row[2])
+            skin_id = int(character_row[3])
+            skin_var = int(character_row[4])
+            hat_id = int(character_row[5])
+            hat_var = int(character_row[6])
+            hair_id = int(character_row[7])
+            hair_var = int(character_row[8])
+            tshirt_id = int(character_row[9])
+            tshirt_var = int(character_row[10])
+            pants_id = int(character_row[11])
+            pants_var = int(character_row[12])
+            shoe_id = int(character_row[13])
+            shoe_var = int(character_row[14])
+        except Exception:
+            pass
+    
     row = bytearray()
     row.extend(id_bytes)                    # 32 bytes Identity (LE)
-    row.append(0)                           # gender_id: male (tag 0)
-    row.append(0)                           # gender_variant (U8)
-    row.extend(struct.pack("<H", 2000))     # skin_id (U16)
-    row.append(0)                           # skin_variant (U8)
-    row.extend(struct.pack("<H", 3000))     # hat_id (U16)
-    row.append(0)                           # hat_variant (U8)
-    row.extend(struct.pack("<H", 4000))     # hair_id (U16)
-    row.append(0)                           # hair_variant (U8)
-    row.extend(struct.pack("<H", 5000))     # tshirt_id (U16)
-    row.append(0)                           # tshirt_variant (U8)
-    row.extend(struct.pack("<H", 6000))     # pants_id (U16)
-    row.append(0)                           # pants_variant (U8)
-    row.extend(struct.pack("<H", 7000))     # shoe_id (U16)
-    row.append(0)                           # shoe_variant (U8)
+    row.append(gender_id)                   # gender_id: male (tag 0)
+    row.append(gender_var)                  # gender_variant (U8)
+    row.extend(struct.pack("<H", skin_id))  # skin_id (U16)
+    row.append(skin_var)                    # skin_variant (U8)
+    row.extend(struct.pack("<H", hat_id))   # hat_id (U16)
+    row.append(hat_var)                     # hat_variant (U8)
+    row.extend(struct.pack("<H", hair_id))  # hair_id (U16)
+    row.append(hair_var)                    # hair_variant (U8)
+    row.extend(struct.pack("<H", tshirt_id))# tshirt_id (U16)
+    row.append(tshirt_var)                  # tshirt_variant (U8)
+    row.extend(struct.pack("<H", pants_id)) # pants_id (U16)
+    row.append(pants_var)                   # pants_variant (U8)
+    row.extend(struct.pack("<H", shoe_id))  # shoe_id (U16)
+    row.append(shoe_var)                    # shoe_variant (U8)
     return bytes(row)
+
+def serialize_farm_tile_row(tile, identity_hex):
+    """Serialize a farm_tile row into SpacetimeDB v2 BSATN binary format (68 bytes for standard plots)."""
+    clean_id = (identity_hex[2:] if identity_hex.startswith("0x") else identity_hex).lower().ljust(64, '0')[:64]
+    id_bytes = bytes.fromhex(clean_id)[::-1]
+    
+    t_id = int(tile[0])
+    row = int(tile[2])
+    col = int(tile[3])
+    obj_id = int(tile[4])
+    
+    obj_type_val = tile[5]
+    if isinstance(obj_type_val, list):
+        obj_type = int(obj_type_val[0]) if len(obj_type_val) > 0 else 0
+    else:
+        obj_type = int(obj_type_val) if obj_type_val is not None else 0
+        
+    rotation = int(tile[6])
+    finish_time = int(tile[7])
+    
+    fert_val = tile[8]
+    if isinstance(fert_val, list):
+        fert = int(fert_val[0]) if len(fert_val) > 0 else 0
+    else:
+        fert = int(fert_val) if fert_val is not None else 0
+        
+    crop_id = int(tile[9])
+    
+    state_val = tile[10]
+    if isinstance(state_val, list):
+        field_state = int(state_val[0]) if len(state_val) > 0 else 0
+    else:
+        field_state = int(state_val) if state_val is not None else 0
+        
+    exp_lvl = int(tile[11])
+    magic = bool(tile[12])
+    add_data = (tile[13] if isinstance(tile[13], str) else "").encode("utf-8")
+    sz_r = int(tile[14]) if len(tile) > 14 else 1
+    sz_c = int(tile[15]) if len(tile) > 15 else 1
+    
+    b = bytearray()
+    b.extend(struct.pack("<Q", t_id))
+    b.extend(id_bytes)
+    b.extend(struct.pack("<H", row))
+    b.extend(struct.pack("<H", col))
+    b.extend(struct.pack("<H", obj_id))
+    b.extend(struct.pack("<B", obj_type))
+    b.extend(struct.pack("<B", rotation))
+    b.extend(struct.pack("<Q", finish_time))
+    b.extend(struct.pack("<B", fert))
+    b.extend(struct.pack("<H", crop_id))
+    b.extend(struct.pack("<B", field_state))
+    b.extend(struct.pack("<B", exp_lvl))
+    b.extend(struct.pack("<?", magic))
+    b.extend(struct.pack("<I", len(add_data)))
+    b.extend(add_data)
+    b.extend(struct.pack("<B", sz_r))
+    b.extend(struct.pack("<B", sz_c))
+    return bytes(b)
+
+def serialize_stall_animal_row(animal, identity_hex):
+    """Serialize a stall_animal row into SpacetimeDB v2 BSATN binary format (62 bytes)."""
+    clean_id = (identity_hex[2:] if identity_hex.startswith("0x") else identity_hex).lower().ljust(64, '0')[:64]
+    id_bytes = bytes.fromhex(clean_id)[::-1]
+    
+    a_id = int(animal[0])
+    stall_tile_id = int(animal[1])
+    animal_id = int(animal[3])
+    rotation = int(animal[4])
+    finish_time = int(animal[5])
+    feed_val = animal[6]
+    if isinstance(feed_val, list):
+        feed_state = int(feed_val[0]) if len(feed_val) > 0 else 0
+    else:
+        feed_state = int(feed_val) if feed_val is not None else 0
+    has_magic = bool(animal[7])
+    slot_index = int(animal[8]) if len(animal) > 8 else 0
+    
+    b = bytearray()
+    b.extend(struct.pack("<Q", a_id))
+    b.extend(struct.pack("<Q", stall_tile_id))
+    b.extend(id_bytes)
+    b.extend(struct.pack("<H", animal_id))
+    b.extend(struct.pack("<B", rotation))
+    b.extend(struct.pack("<Q", finish_time))
+    b.extend(struct.pack("<B", feed_state))
+    b.extend(struct.pack("<?", has_magic))
+    b.extend(struct.pack("<B", slot_index))
+    return bytes(b)
 
 def build_subscribe_applied(req_id_bytes, qid_bytes, tables_data=None):
     """Build exact SpacetimeDB v2 BSATN ServerMessage::SubscribeApplied frame."""
@@ -577,10 +700,7 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                 except Exception:
                     pass
 
-        # Fallback to last active user in users.json or Noxaren
-        users = load_users()
-        if users:
-            return list(users.values())[-1]["username"]
+        # Default fallback if no session or cookie present
         return "Noxaren"
 
     def do_OPTIONS(self):
@@ -625,29 +745,22 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                 username = (data.get("username") or data.get("name") or data.get("nickname") or "").strip()
                 if not username and data.get("email"):
                     username = data["email"].split("@")[0].strip()
-                password = (data.get("password") or "123456").strip()
+                password = (data.get("password") or "").strip()
 
                 if not username or len(username) < 3:
                     self.send_json_response({"message": "Kullanıcı adı en az 3 karakter olmalıdır."}, status=400)
+                    return
+                if not password or len(password) < 4:
+                    self.send_json_response({"message": "Şifre en az 4 karakter olmalıdır."}, status=400)
                     return
 
                 users = load_users()
                 user_key = username.lower()
 
-                # If user already exists, log them in seamlessly
+                # If user already exists, reject registration strictly
                 if user_key in users:
-                    user_record = users[user_key]
-                    identity = user_record.get("identity", "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9")
-                    jwt_token = create_jwt_token(user_record["username"], identity)
-                    db_manager.redis_set_session(jwt_token, user_record["username"])
-                    self.log_message(f"🔑 [REGISTER->LOGIN] Mevcut kullanıcıya giriş yapıldı: {user_record['username']}")
-                    self.send_json_response({
-                        "idToken": jwt_token,
-                        "refreshToken": jwt_token,
-                        "expiresIn": 86400 * 30,
-                        "tokenType": "Bearer",
-                        "username": user_record["username"]
-                    })
+                    self.log_message(f"⚠️ [REGISTER REJECTED] Kullanıcı adı zaten kullanımda: {username}")
+                    self.send_json_response({"message": "Bu kullanıcı adı zaten alınmış. Lütfen başka bir kullanıcı adı seçin veya Giriş Yap sekmesini kullanın."}, status=400)
                     return
 
                 # Create new identity and player ID
@@ -663,7 +776,7 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                 }
                 save_users(users)
 
-                # Initialize dedicated starter farm
+                # Initialize dedicated starter farm with 6 starter plots
                 create_starter_farm(username, new_identity, new_player_id)
                 jwt_token = create_jwt_token(username, new_identity)
                 db_manager.redis_set_session(jwt_token, username)
@@ -688,7 +801,7 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                 return
 
         # ---------------------------------------------------------
-        # AUTH: Login Existing Player (With Auto-Register Fallback)
+        # AUTH: Login Existing Player (Strict Authentication)
         # ---------------------------------------------------------
         if path in ["/game/api/auth/login", "/api/auth/login"]:
             try:
@@ -696,39 +809,39 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                 username = (data.get("username") or data.get("name") or data.get("nickname") or "").strip()
                 if not username and data.get("email"):
                     username = data["email"].split("@")[0].strip()
-                password = (data.get("password") or "123456").strip()
+                password = (data.get("password") or "").strip()
 
                 if not username:
                     self.send_json_response({"message": "Kullanıcı adı girilmedi."}, status=400)
+                    return
+                if not password:
+                    self.send_json_response({"message": "Şifre girilmedi."}, status=400)
                     return
 
                 users = load_users()
                 user_key = username.lower()
                 user_record = users.get(user_key)
 
-                # Auto-register if user doesn't exist yet
+                # Strict check: Do NOT auto-create user on login
                 if not user_record:
-                    self.log_message(f"✨ [AUTO-CREATE ON LOGIN] Yeni oyuncu oluşturuldu: {username}")
-                    new_identity = SPACETIME_SERVER_IDENTITY
-                    new_player_id = 10000 + len(users) + 1
-                    user_record = {
-                        "username": username,
-                        "password_hash": hash_password(password),
-                        "identity": new_identity,
-                        "player_id": new_player_id,
-                        "created_at": int(time.time())
-                    }
-                    users[user_key] = user_record
-                    save_users(users)
-                    create_starter_farm(username, new_identity, new_player_id)
+                    self.log_message(f"⛔ [LOGIN REJECTED] Kullanıcı bulunamadı: {username}")
+                    self.send_json_response({"message": "Kullanıcı bulunamadı. Lütfen önce Yeni Hesap sekmesinden kayıt olun."}, status=401)
+                    return
 
-                # Check password (allow bypass/update in private server)
+                # Strict check: Verify password hash
                 pass_hash = hash_password(password)
-                if user_record.get("password_hash") != pass_hash:
-                    if hashlib.sha256(password.encode()).hexdigest() != user_record.get("password_hash"):
-                        # In private server, update password if entered
-                        user_record["password_hash"] = pass_hash
-                        save_users(users)
+                legacy_hash = hashlib.sha256(password.encode()).hexdigest()
+                stored_hash = user_record.get("password_hash")
+
+                if stored_hash != pass_hash and stored_hash != legacy_hash:
+                    self.log_message(f"⛔ [LOGIN REJECTED] Hatalı şifre: {username}")
+                    self.send_json_response({"message": "Hatalı şifre. Lütfen şifrenizi kontrol edip tekrar deneyin."}, status=401)
+                    return
+
+                # Auto-upgrade legacy unsalted hash to salted hash if needed
+                if stored_hash == legacy_hash and stored_hash != pass_hash:
+                    user_record["password_hash"] = pass_hash
+                    save_users(users)
 
                 identity = SPACETIME_SERVER_IDENTITY
                 user_record["identity"] = identity
@@ -1061,67 +1174,99 @@ class StandalonePrivateServerHandler(http.server.SimpleHTTPRequestHandler):
                                         qstr = payload[pos:pos+qlen].decode("utf-8", errors="ignore")
                                         pos += qlen
                                         queries.append(qstr)
-                                self.log_message(f"📋 [WEBSOCKET SUB] qid={int.from_bytes(qid, 'little')}, req_id={int.from_bytes(req_id, 'little')}, queries={queries}")
+                                qid_num = int.from_bytes(qid, "little")
+                                req_id_num = int.from_bytes(req_id, "little")
+                                self.log_message(f"📋 [WEBSOCKET SUB] qid={qid_num}, req_id={req_id_num}, queries={queries}")
 
                                 # Fetch user farm
                                 user_save = load_user_farm(active_user)
+                                users = load_users()
+                                u_rec = users.get(active_user.lower(), {})
+                                p_id = u_rec.get("player_id", 28751)
+
                                 if not user_save:
-                                    user_save = create_starter_farm(active_user, identity, 28751)
+                                    user_save = create_starter_farm(active_user, identity, p_id)
 
-                                p_rows = user_save.get("player", [{}])[0].get("rows", [])
-                                if p_rows and len(p_rows[0]) > 0:
-                                    p_row_data = p_rows[0]
-                                    p_id = p_row_data[1] if len(p_row_data) > 1 else 28751
-                                    nick = p_row_data[2] if len(p_row_data) > 2 else active_user
-                                    money = p_row_data[3] if len(p_row_data) > 3 else 2500
-                                    gold = p_row_data[4] if len(p_row_data) > 4 else 20
-                                    xp = p_row_data[5] if len(p_row_data) > 5 else 0
-                                    level = p_row_data[6] if len(p_row_data) > 6 else 1
-                                    rank = p_row_data[8] if len(p_row_data) > 8 else 1
-                                    farm_sz = p_row_data[9] if len(p_row_data) > 9 else 20
-                                    bg_id = p_row_data[10] if len(p_row_data) > 10 else 1
-                                else:
-                                    p_id = 28751
-                                    nick = active_user
-                                    money = 2500
-                                    gold = 20
-                                    xp = 0
-                                    level = 1
-                                    rank = 1
-                                    farm_sz = 20
-                                    bg_id = 1
+                                has_farm_query = any("farm_tile" in q.lower() or "stall_animal" in q.lower() for q in queries)
+                                has_player_query = (qid_num == 1 or any("player" in q.lower() for q in queries)) and not has_farm_query
 
-                                serialized_player = serialize_player_row(
-                                    identity, p_id, nick, money, gold, xp, level, rank, farm_sz, bg_id
-                                )
-                                serialized_pc = serialize_player_character_row(identity)
+                                if has_farm_query:
+                                    raw_tiles = user_save.get("farm_tile", [{}])[0].get("rows", [])
+                                    if not raw_tiles:
+                                        starter_farm = create_starter_farm(active_user, identity, p_id)
+                                        raw_tiles = starter_farm.get("farm_tile", [{}])[0].get("rows", [])
+                                        user_save["farm_tile"] = starter_farm["farm_tile"]
+                                        save_user_farm(active_user, user_save)
 
-                                # Check if user already has a registered player in DB
-                                has_player = False
-                                if user_save:
-                                    p_rows = user_save.get("player", [{}])[0].get("rows", [])
-                                    if p_rows and len(p_rows[0]) > 2 and p_rows[0][2]:
-                                        has_player = True
-                                        nick = p_rows[0][2]
-                                    elif user_save.get("nickname"):
-                                        has_player = True
-                                        nick = user_save.get("nickname")
+                                    serialized_tiles = [serialize_farm_tile_row(t, identity) for t in raw_tiles]
+                                    raw_animals = user_save.get("stall_animal", [{}])[0].get("rows", [])
+                                    serialized_animals = [serialize_stall_animal_row(a, identity) for a in raw_animals]
 
-                                qid_num = int.from_bytes(qid, "little")
-                                req_id_num = int.from_bytes(req_id, "little")
+                                    tables_data = [("farm_tile", serialized_tiles)]
+                                    if any("stall_animal" in q.lower() for q in queries) or serialized_animals:
+                                        tables_data.append(("stall_animal", serialized_animals))
 
-                                if has_player and (qid_num == 1 or any("player" in q.lower() for q in queries)):
-                                    tables_data = [
-                                        ("player", [serialized_player]),
-                                        ("player_character", [serialized_pc])
-                                    ]
                                     sub_applied = build_subscribe_applied(req_id, qid, tables_data)
                                     send_ws_frame(client_sock, 2, sub_applied)
-                                    self.log_message(f"✅ [WEBSOCKET] SubscribeApplied (Kayıtlı Oyuncu: {nick}, qid: {qid_num}, req_id: {req_id_num}) iletildi")
+                                    self.log_message(f"✅ [WEBSOCKET] SubscribeApplied (Farm Tiles: {len(serialized_tiles)}, Animals: {len(serialized_animals)}, qid: {qid_num}, req_id: {req_id_num}, user: {active_user}) iletildi")
+
+                                elif has_player_query:
+                                    # Check if user already has a registered player in DB
+                                    has_player = False
+                                    nick = active_user
+                                    if user_save:
+                                        p_rows = user_save.get("player", [{}])[0].get("rows", [])
+                                        if p_rows and len(p_rows[0]) > 2 and p_rows[0][2]:
+                                            has_player = True
+                                            nick = p_rows[0][2]
+                                        elif user_save.get("nickname"):
+                                            has_player = True
+                                            nick = user_save.get("nickname")
+
+                                    if has_player:
+                                        p_rows = user_save.get("player", [{}])[0].get("rows", [])
+                                        if p_rows and len(p_rows[0]) > 0:
+                                            p_row_data = p_rows[0]
+                                            p_id = p_row_data[1] if len(p_row_data) > 1 else p_id
+                                            nick = p_row_data[2] if len(p_row_data) > 2 else nick
+                                            money = p_row_data[3] if len(p_row_data) > 3 else 2500
+                                            gold = p_row_data[4] if len(p_row_data) > 4 else 20
+                                            xp = p_row_data[5] if len(p_row_data) > 5 else 0
+                                            level = p_row_data[6] if len(p_row_data) > 6 else 1
+                                            rank = p_row_data[8] if len(p_row_data) > 8 else 1
+                                            farm_sz = p_row_data[9] if len(p_row_data) > 9 else 20
+                                            bg_id = p_row_data[10] if len(p_row_data) > 10 else 1
+                                        else:
+                                            money = 2500
+                                            gold = 20
+                                            xp = 0
+                                            level = 1
+                                            rank = 1
+                                            farm_sz = 20
+                                            bg_id = 1
+
+                                        serialized_player = serialize_player_row(
+                                            identity, p_id, nick, money, gold, xp, level, rank, farm_sz, bg_id
+                                        )
+                                        pc_rows = user_save.get("player_character", [{}])[0].get("rows", [])
+                                        pc_row = pc_rows[0] if pc_rows else None
+                                        serialized_pc = serialize_player_character_row(identity, pc_row)
+
+                                        tables_data = [
+                                            ("player", [serialized_player]),
+                                            ("player_character", [serialized_pc])
+                                        ]
+                                        sub_applied = build_subscribe_applied(req_id, qid, tables_data)
+                                        send_ws_frame(client_sock, 2, sub_applied)
+                                        self.log_message(f"✅ [WEBSOCKET] SubscribeApplied (Kayıtlı Oyuncu: {nick}, qid: {qid_num}, req_id: {req_id_num}) iletildi")
+                                    else:
+                                        sub_applied = bytes([0x00, 0x01]) + req_id + qid + bytes([0x00, 0x00, 0x00, 0x00])
+                                        send_ws_frame(client_sock, 2, sub_applied)
+                                        self.log_message(f"✅ [WEBSOCKET] SubscribeApplied (Boş/Yeni Kayıt, qid: {qid_num}, req_id: {req_id_num}, user: {active_user}) iletildi")
                                 else:
                                     sub_applied = bytes([0x00, 0x01]) + req_id + qid + bytes([0x00, 0x00, 0x00, 0x00])
                                     send_ws_frame(client_sock, 2, sub_applied)
-                                    self.log_message(f"✅ [WEBSOCKET] SubscribeApplied (Boş/Yeni Kayıt, qid: {qid_num}, req_id: {req_id_num}, user: {active_user}) iletildi")
+                                    self.log_message(f"✅ [WEBSOCKET] SubscribeApplied (Diğer, qid: {qid_num}, req_id: {req_id_num}) iletildi")
 
                             elif msg_tag == 1: # Unsubscribe
                                 req_id = payload[1:5] if len(payload) >= 5 else b"\x01\x00\x00\x00"
