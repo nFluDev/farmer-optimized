@@ -10,6 +10,10 @@ __pycache__/
 # Recorded packets
 recorded_packets/
 
+# User saves and temporary binary dumps
+offline_data/savegame*.json
+offline_data/my_resources_captured.bin
+
 # OS / Editor
 .DS_Store
 Thumbs.db

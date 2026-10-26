@@ -37,6 +37,8 @@ USERS_FILE = os.path.join(OFFLINE_DIR, "users.json")
 IS_OFFLINE_MODE = True # Standalone Private Server enabled by default
 REMOTE_HOST = "https://farmerreborn.de"
 LAST_AUTH_HEADER = None
+DEFAULT_PLAYER_IDENTITY = "0xc20036188a111d43909b0e3bb46aa5d15840c1ed8bc570dfd4660b72286fe8a9"
+DEFAULT_PLAYER_IDENTITY_BYTES = bytes.fromhex("a9e86f28720b66d4df70c58bedc14058d1a56ab43b0e9b90431d118a183600c2")
 
 def load_accounts():
     if os.path.exists(ACCOUNTS_FILE):
@@ -88,7 +90,7 @@ def load_user_save(username=None):
             pass
 
     # 100% Vanilla Starter Farm
-    ident = "0xc200" + secrets.token_hex(30)
+    ident = DEFAULT_PLAYER_IDENTITY
     starter = {
         "username": uname,
         "identity": ident,
@@ -170,8 +172,15 @@ def build_starter_farm_tile_packet(req_id, qid, owner_id_hex, tiles=None):
     t3_name = b'player_presence'
     t3 = bytearray()
     t3.extend(struct.pack('<I', len(t3_name)) + t3_name)
-    t3.append(0x01)
-    t3.extend(struct.pack('<Q', 0))
+    t3.append(0x00) # format 0 (fixed-width)
+    t3.extend(struct.pack('<H', 126)) # row_len = 126
+    t3.extend(struct.pack('<I', 126)) # data_len = 126
+    pp_path = os.path.join(OFFLINE_DIR, "player_presence_template_row.bin")
+    if os.path.exists(pp_path):
+        with open(pp_path, 'rb') as f:
+            t3.extend(f.read())
+    else:
+        t3.extend(bytearray(126))
 
     dec_pkt = bytearray()
     dec_pkt.append(0x01) # SubscribeApplied tag
@@ -195,25 +204,65 @@ def build_friend_link_packet(req_id, qid):
         pkt.extend(struct.pack('<Q', 0))
     return bytes(pkt)
 
+def make_heartbeat_packet():
+    now_micros = int(time.time() * 1000000)
+    pkt = bytearray([0x00, 0x04])
+    pkt.extend(struct.pack('<III', 1, 1, 1))
+    tname = b'server_heartbeat'
+    pkt.extend(struct.pack('<I', len(tname)) + tname)
+    pkt.extend(struct.pack('<I', 1))
+    pkt.append(0x00)
+    pkt.append(0x00)
+    pkt.extend(struct.pack('<H', 9))
+    pkt.extend(struct.pack('<I', 9))
+    pkt.append(0x00)
+    pkt.extend(struct.pack('<Q', now_micros))
+    pkt.append(0x00)
+    pkt.extend(struct.pack('<H', 9))
+    pkt.extend(struct.pack('<I', 9))
+    pkt.append(0x00)
+    pkt.extend(struct.pack('<Q', now_micros - 1000000))
+    return bytes(pkt)
+
 def build_tag6(req_id, tables=None):
     if tables is None:
         tables = []
     pkt = bytearray()
     pkt.append(0x00) # uncompressed
-    pkt.append(0x06) # Tag 6 (ReducerOutcome)
+    pkt.append(0x06) # Tag 6 (ReducerResult)
     pkt.extend(struct.pack('<I', req_id))
     pkt.extend(struct.pack('<Q', int(time.time() * 1000000))) # micros
-    pkt.extend(struct.pack('<Q', 131072)) # tx_id
-    pkt.extend(struct.pack('<I', 1)) # status = Success (1)
-    pkt.extend(struct.pack('<I', len(tables)))
+
+    if not tables:
+        pkt.append(0x01) # ReducerOutcome::OkEmpty (unit)
+        return bytes(pkt)
+
+    pkt.append(0x00) # ReducerOutcome::Ok
+    pkt.extend(struct.pack('<I', 0)) # retValue: empty byteArray
+
+    # Group tables by querySetId: querySet 3 for farm_tile, stall_animal, player_presence; querySet 1 for everything else
+    from collections import defaultdict
+    qs_groups = defaultdict(list)
     for tname, row_len, rows_data in tables:
-        pkt.extend(struct.pack('<I', len(tname)) + tname)
-        pkt.extend(struct.pack('<I', 1)) # op = update (1)
-        pkt.append(0x00)
-        pkt.append(0x00)
-        pkt.extend(struct.pack('<H', row_len))
-        pkt.extend(struct.pack('<I', len(rows_data)))
-        pkt.extend(rows_data)
+        qs_id = 3 if tname in (b'farm_tile', b'stall_animal', b'player_presence') else 1
+        qs_groups[qs_id].append((tname, row_len, rows_data))
+
+    pkt.extend(struct.pack('<I', len(qs_groups))) # querySets.length
+    for qs_id, tbl_list in qs_groups.items():
+        pkt.extend(struct.pack('<I', qs_id)) # querySetId.id: u32
+        pkt.extend(struct.pack('<I', len(tbl_list))) # tables.length
+        for tname, row_len, rows_data in tbl_list:
+            pkt.extend(struct.pack('<I', len(tname)) + tname)
+            pkt.extend(struct.pack('<I', 1)) # rows.length = 1
+            pkt.append(0x00) # TableUpdateRows::PersistentTable
+            pkt.append(0x00) # RowSizeHint::FixedSize
+            pkt.extend(struct.pack('<H', row_len))
+            pkt.extend(struct.pack('<I', len(rows_data)))
+            pkt.extend(rows_data)
+            pkt.append(0x00) # deletes FixedSize
+            pkt.extend(struct.pack('<H', 0))
+            pkt.extend(struct.pack('<I', 0))
+
     return bytes(pkt)
 
 def get_user_template(username, money=2500, gold=20, xp=0, level=1, farm_size=6):
@@ -248,22 +297,38 @@ def pack_ws_frame(payload, opcode=2):
     return h + payload
 
 def read_ws_frame(sock):
-    header = sock.recv(2)
-    if not header or len(header) < 2:
-        return None, None
+    header = bytearray()
+    while len(header) < 2:
+        try:
+            chunk = sock.recv(2 - len(header))
+            if not chunk: return None, None
+            header.extend(chunk)
+        except Exception:
+            return None, None
     b0, b1 = header[0], header[1]
     opcode = b0 & 0x0f
     masked = (b1 & 0x80) != 0
     payload_len = b1 & 0x7f
     if payload_len == 126:
-        ext = sock.recv(2)
-        if len(ext) < 2: return None, None
+        ext = bytearray()
+        while len(ext) < 2:
+            chunk = sock.recv(2 - len(ext))
+            if not chunk: return None, None
+            ext.extend(chunk)
         payload_len = struct.unpack('>H', ext)[0]
     elif payload_len == 127:
-        ext = sock.recv(8)
-        if len(ext) < 8: return None, None
+        ext = bytearray()
+        while len(ext) < 8:
+            chunk = sock.recv(8 - len(ext))
+            if not chunk: return None, None
+            ext.extend(chunk)
         payload_len = struct.unpack('>Q', ext)[0]
-    mask = sock.recv(4) if masked else None
+    mask = bytearray()
+    if masked:
+        while len(mask) < 4:
+            chunk = sock.recv(4 - len(mask))
+            if not chunk: return None, None
+            mask.extend(chunk)
     data = bytearray()
     while len(data) < payload_len:
         chunk = sock.recv(min(65536, payload_len - len(data)))
@@ -274,10 +339,11 @@ def read_ws_frame(sock):
         data = bytearray(b ^ mask[i % 4] for i, b in enumerate(data))
     return opcode, bytes(data)
 
-def send_fragmented_ws(sock, payload, chunk_size=4096):
+def send_fragmented_ws(sock, payload, chunk_size=4096, lock=None):
     total = len(payload)
     offset = 0
     first = True
+    chunks = []
     while offset < total:
         chunk = payload[offset:offset+chunk_size]
         offset += len(chunk)
@@ -292,7 +358,13 @@ def send_fragmented_ws(sock, payload, chunk_size=4096):
             h = bytes([b0, 126]) + struct.pack(">H", l)
         else:
             h = bytes([b0, 127]) + struct.pack(">Q", l)
-        sock.sendall(h + chunk)
+        chunks.append(h + chunk)
+    all_bytes = b''.join(chunks)
+    if lock:
+        with lock:
+            sock.sendall(all_bytes)
+    else:
+        sock.sendall(all_bytes)
 
 def run_spacetimedb_sql(sql_str):
     try:
@@ -406,6 +478,46 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
         global IS_OFFLINE_MODE
         norm_path = self.path[5:] if self.path.startswith('/game/') else self.path
 
+        # 🔑 SPACETIMEDB WEBSOCKET TOKEN EXCHANGE
+        if 'websocket-token' in norm_path:
+            content_length = int(self.headers.get('Content-Length', 0))
+            if content_length > 0: self.rfile.read(content_length)
+            auth_hdr = self.headers.get('Authorization', '')
+            token_val = auth_hdr.split('Bearer ', 1)[1].strip() if 'Bearer ' in auth_hdr else secrets.token_urlsafe(32)
+            resp_bytes = json.dumps({"token": token_val}).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Content-Length', str(len(resp_bytes)))
+            self.end_headers()
+            self.wfile.write(resp_bytes)
+            self.log_message("🔑 [WEBSOCKET TOKEN] websocket-token exchange başarılı")
+            return
+
+        # 🔑 AUTH REFRESH
+        if 'auth/refresh' in norm_path:
+            content_length = int(self.headers.get('Content-Length', 0))
+            if content_length > 0: self.rfile.read(content_length)
+            now = int(time.time())
+            ident = DEFAULT_PLAYER_IDENTITY
+            header_b64 = base64.urlsafe_b64encode(b'{"typ":"JWT","alg":"HS256"}').decode('utf-8').rstrip('=')
+            jwt_payload = {"sub": ident, "iat": now, "exp": now + 86400}
+            payload_b64 = base64.urlsafe_b64encode(json.dumps(jwt_payload).encode('utf-8')).decode('utf-8').rstrip('=')
+            sig = base64.urlsafe_b64encode(hashlib.sha256(f"{header_b64}.{payload_b64}".encode('utf-8')).digest()).decode('utf-8').rstrip('=')
+            res = {
+                "status": "ok",
+                "idToken": f"{header_b64}.{payload_b64}.{sig}",
+                "refreshToken": secrets.token_urlsafe(32),
+                "expiresIn": 86400
+            }
+            resp_bytes = json.dumps(res).encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Content-Length', str(len(resp_bytes)))
+            self.end_headers()
+            self.wfile.write(resp_bytes)
+            self.log_message("🔑 [AUTH REFRESH] idToken yenilendi")
+            return
+
         # 🌾 AUTH REGISTRATION: 100% Vanilla Farm Creation
         if norm_path.startswith('/api/auth/register') or norm_path.startswith('/auth/register'):
             content_length = int(self.headers.get('Content-Length', 0))
@@ -512,6 +624,26 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                 acc = next((a for a in accs if a.get('username', '').lower() == username.lower()), None)
                 if acc:
                     u_entry = {"username": acc['username'], "password": acc.get('password', ''), "identity": "0xc200" + secrets.token_hex(30)}
+                elif username:
+                    # Auto-create fresh vanilla account on login if it doesn't exist yet
+                    ident = "0xc200" + secrets.token_hex(30)
+                    u_entry = {
+                        "username": username,
+                        "password": password,
+                        "identity": ident,
+                        "createdAt": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+                    }
+                    users[username.lower()] = u_entry
+                    save_users(users)
+                    if not any(a.get('username', '').lower() == username.lower() for a in accs):
+                        accs.append({
+                            "username": username,
+                            "password": password,
+                            "isDefault": len(accs) == 0,
+                            "addedAt": u_entry["createdAt"]
+                        })
+                        save_accounts(accs)
+                    load_user_save(username)
 
             if u_entry and (not u_entry.get('password') or u_entry.get('password') == password):
                 now = int(time.time())
@@ -785,21 +917,30 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                 username = "Farmer"
 
         user_save = load_user_save(username)
-        user_ident = user_save.get('identity', '0xc200' + '00'*30)
+        user_ident = DEFAULT_PLAYER_IDENTITY
+        ident_bytes = DEFAULT_PLAYER_IDENTITY_BYTES
         self.log_message(f"🌾 [PRIVATE SERVER] Aktif Çiftlik: {user_save.get('username')} (Seviye {user_save.get('level')}, {user_save.get('money')} Para, {user_save.get('gold')} Altın)")
+
+        sock = self.connection
+        import threading
+        ws_lock = threading.Lock()
+
+        def safe_send(data):
+            with ws_lock:
+                try:
+                    sock.sendall(data)
+                except Exception:
+                    pass
 
         # 1. Send InitialConnection frame (Tag 0, 440 bytes)
         init_path = os.path.join(OFFLINE_DIR, "initial_connection_template.bin")
         if os.path.exists(init_path):
             with open(init_path, 'rb') as f:
                 init_data = bytearray(f.read())
-            clean_id = (user_ident[2:] if user_ident.startswith('0x') else user_ident).lower().ljust(64, '0')[:64]
-            init_data[2:34] = bytes.fromhex(clean_id)
-            self.connection.sendall(pack_ws_frame(bytes(init_data)))
+            init_data[2:34] = DEFAULT_PLAYER_IDENTITY_BYTES
+            safe_send(pack_ws_frame(bytes(init_data)))
             self.log_message("🌾 [PRIVATE SERVER] S2C #1 InitialConnection gönderildi (440 bayt)")
 
-        sock = self.connection
-        ident_bytes = bytes.fromhex((user_ident[2:] if user_ident.startswith('0x') else user_ident).lower().ljust(64, '0')[:64])
         res_tmpl_path = os.path.join(OFFLINE_DIR, "resources_template_row.bin")
         if os.path.exists(res_tmpl_path):
             with open(res_tmpl_path, 'rb') as f:
@@ -809,19 +950,37 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
 
         spin_counter = 0
 
+        stop_heartbeat = False
+        def heartbeat_worker():
+            while not stop_heartbeat:
+                time.sleep(1.5)
+                try:
+                    safe_send(pack_ws_frame(make_heartbeat_packet()))
+                except Exception:
+                    break
+
+        hb_thread = threading.Thread(target=heartbeat_worker, daemon=True)
+        hb_thread.start()
+
         while True:
             try:
                 opcode, payload = read_ws_frame(sock)
-                if opcode is None or opcode == 8: # Closed
+                if opcode is None:
+                    self.log_message("🌾 [PRIVATE SERVER] Socket read None (TCP kapandı)")
+                    break
+                if opcode == 8: # Close
+                    code = int.from_bytes(payload[:2], 'big') if len(payload) >= 2 else 1005
+                    reason = payload[2:].decode('utf-8', errors='ignore') if len(payload) > 2 else ''
+                    self.log_message(f"🌾 [PRIVATE SERVER] Client WebSocket Close Frame gönderdi: kod {code}, neden: {reason}")
                     break
                 if opcode == 9: # Ping
-                    sock.sendall(pack_ws_frame(payload, opcode=10)) # Pong
+                    safe_send(pack_ws_frame(payload, opcode=10)) # Pong
                     continue
                 if opcode != 2 or not payload:
                     continue
 
                 # Query 1: Global configs + player
-                if payload.startswith(b'\x00\x01'):
+                if payload.startswith(b'\x00\x01') or b'achievement' in payload:
                     req_id = payload[1:5]
                     qid = payload[5:9]
                     self.log_message("🌾 [PRIVATE SERVER] Query 1 alındı -> 46 Tablo & %60 Çark Oranları gönderiliyor...")
@@ -833,21 +992,25 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         level=user_save.get('level', 1),
                         farm_size=len(user_save.get('farm_tiles', []))
                     )
-                    send_fragmented_ws(sock, template, chunk_size=4096)
-                    self.log_message("✓ Query 1 tamamlandı (Dünya Şablonu yüklendi)")
+                    send_fragmented_ws(sock, template, chunk_size=4096, lock=ws_lock)
+                    tag4_path = os.path.join(OFFLINE_DIR, "player_tag4_template.bin")
+                    if os.path.exists(tag4_path):
+                        with open(tag4_path, 'rb') as f:
+                            safe_send(pack_ws_frame(f.read()))
+                    self.log_message("✓ Query 1 tamamlandı (Dünya Şablonu + Player Tag4 yüklendi)")
                     continue
 
                 # Query 2: friend_link
-                if payload.startswith(b'\x00\x02'):
+                if payload.startswith(b'\x00\x02') or b'friend_link' in payload:
                     req_id = payload[1:5]
                     qid = payload[5:9]
                     friend_pkt = build_friend_link_packet(req_id, qid)
-                    sock.sendall(pack_ws_frame(friend_pkt))
+                    safe_send(pack_ws_frame(friend_pkt))
                     self.log_message("✓ Query 2 tamamlandı (friend_link)")
                     continue
 
                 # Query 3: farm_tile + stall_animal + player_presence
-                if payload.startswith(b'\x00\x03'):
+                if payload.startswith(b'\x00\x03') or b'farm_tile' in payload:
                     req_id = payload[1:5]
                     qid = payload[5:9]
                     tiles_data = [
@@ -855,7 +1018,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         for t in user_save.get('farm_tiles', [])
                     ]
                     farm_pkt = build_starter_farm_tile_packet(req_id, qid, user_ident, tiles_data)
-                    sock.sendall(pack_ws_frame(farm_pkt))
+                    safe_send(pack_ws_frame(farm_pkt))
                     self.log_message(f"✓ Query 3 tamamlandı ({len(tiles_data)} tarla gönderildi)")
                     continue
 
@@ -866,6 +1029,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                     rname = payload[10:10+rlen].decode('ascii', errors='ignore')
                     alen = int.from_bytes(payload[10+rlen:14+rlen], 'little')
                     args = payload[14+rlen:14+rlen+alen]
+                    self.log_message(f"⚡ [REDUCER CALL] {rname} (req_id={req_id}, alen={alen})")
 
                     # 🎡 WHEEL OF FORTUNE REDUCER: 60% CHANCE FOR 50 GOLD / GOLD TICKET
                     if rname == 'spin_wheel':
@@ -908,42 +1072,49 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         wallet_row = ident_bytes + struct.pack('<qqq', user_save['money'], user_save['gold'], user_save['xp'])
                         res_row = bytearray(res_tmpl)
                         res_row[:32] = ident_bytes
-                        res_row[34:38] = struct.pack('<I', user_save.get('spin_tickets', 0))
-                        res_row[38:42] = struct.pack('<I', user_save.get('money_spin_tickets', 0))
+                        res_row[70:74] = struct.pack('<i', user_save.get('spin_tickets', 0))
+                        res_row[129:133] = struct.pack('<i', user_save.get('money_spin_tickets', 0))
 
                         tag6_pkt = build_tag6(req_id, [
                             (b'player_wallet', 56, wallet_row),
                             (b'my_resources', 147, bytes(res_row))
                         ])
-                        sock.sendall(pack_ws_frame(tag6_pkt))
+                        safe_send(pack_ws_frame(tag6_pkt))
                         continue
 
                     # 🎟️ BUY SPIN TICKETS REDUCER
                     if rname == 'buy_spin_tickets':
                         tier = args[0] if len(args) > 0 else 0
-                        if tier == 0:
-                            if user_save.get('gold', 0) >= 7:
-                                user_save['gold'] -= 7
-                                user_save['spin_tickets'] = user_save.get('spin_tickets', 0) + 1
-                                self.log_message("🎟️ 1 Altın Çark Bileti satın alındı (-7 Altın)")
-                        elif tier == 4:
-                            if user_save.get('money', 0) >= 3000:
-                                user_save['money'] -= 3000
-                                user_save['money_spin_tickets'] = user_save.get('money_spin_tickets', 0) + 1
-                                self.log_message("🎟️ 1 Para Çark Bileti satın alındı (-3.000 Para)")
+                        TIERS = [
+                            (7, 0, 1, 0),      # Tier 0: 7 Gold -> 1 Gold Ticket
+                            (32, 0, 5, 0),     # Tier 1: 32 Gold -> 5 Gold Tickets
+                            (120, 0, 20, 0),   # Tier 2: 120 Gold -> 20 Gold Tickets
+                            (500, 0, 100, 0),  # Tier 3: 500 Gold -> 100 Gold Tickets
+                            (0, 3000, 0, 1),   # Tier 4: 3000 Money -> 1 Money Ticket
+                            (0, 15000, 0, 6),  # Tier 5: 15000 Money -> 6 Money Tickets
+                            (0, 30000, 0, 15), # Tier 6: 30000 Money -> 15 Money Tickets
+                        ]
+                        if 0 <= tier < len(TIERS):
+                            g_cost, m_cost, g_tix, m_tix = TIERS[tier]
+                            if user_save.get('gold', 0) >= g_cost and user_save.get('money', 0) >= m_cost:
+                                user_save['gold'] -= g_cost
+                                user_save['money'] -= m_cost
+                                user_save['spin_tickets'] = user_save.get('spin_tickets', 0) + g_tix
+                                user_save['money_spin_tickets'] = user_save.get('money_spin_tickets', 0) + m_tix
+                                self.log_message(f"🎟️ Bilet Satın Alındı: Tier {tier} (+{g_tix} Altın Bilet, +{m_tix} Para Bilet)")
                         save_user_save(user_save, username)
 
                         wallet_row = ident_bytes + struct.pack('<qqq', user_save['money'], user_save['gold'], user_save['xp'])
                         res_row = bytearray(res_tmpl)
                         res_row[:32] = ident_bytes
-                        res_row[34:38] = struct.pack('<I', user_save.get('spin_tickets', 0))
-                        res_row[38:42] = struct.pack('<I', user_save.get('money_spin_tickets', 0))
+                        res_row[70:74] = struct.pack('<i', user_save.get('spin_tickets', 0))
+                        res_row[129:133] = struct.pack('<i', user_save.get('money_spin_tickets', 0))
 
                         tag6_pkt = build_tag6(req_id, [
                             (b'player_wallet', 56, wallet_row),
                             (b'my_resources', 147, bytes(res_row))
                         ])
-                        sock.sendall(pack_ws_frame(tag6_pkt))
+                        safe_send(pack_ws_frame(tag6_pkt))
                         continue
 
                     # 🌱 FARMING ACTIONS: queue_farm_action_v_2, plow, sow, harvest
@@ -983,18 +1154,19 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                                 (b'farm_tile', 68, tile_bytes),
                                 (b'player_wallet', 56, wallet_row)
                             ])
-                            sock.sendall(pack_ws_frame(tag6_pkt))
+                            safe_send(pack_ws_frame(tag6_pkt))
                             continue
 
                     # Default acknowledgment for all other reducers
                     tag6_pkt = build_tag6(req_id, [])
-                    sock.sendall(pack_ws_frame(tag6_pkt))
+                    safe_send(pack_ws_frame(tag6_pkt))
             except (BrokenPipeError, ConnectionResetError):
                 break
             except Exception as e:
                 self.log_message(f"❌ [PRIVATE SERVER ERROR] {e}")
                 break
 
+        stop_heartbeat = True
         self.log_message("🌾 [PRIVATE SERVER] WebSocket Bağlantısı Kapatıldı.")
 
     def proxy_websocket(self):
@@ -1101,6 +1273,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
         # 🎡 60% BOOST INTERCEPTOR for Wheel of Fortune Drop Rates in SQL queries
         if body and '/sql' in path:
             body_str = body.decode('utf-8', errors='ignore')
+            self.log_message(f"🔍 [SQL REQ] {body_str[:120]}")
             if 'gold_wheel_reward' in body_str:
                 sql_file = os.path.join(OFFLINE_DIR, "gold_wheel_reward_sql.json")
                 if os.path.exists(sql_file):
