@@ -2,7 +2,7 @@
   {
     "username": "test",
     "password": "test",
-    "isDefault": true,
+    "isDefault": false,
     "addedAt": "2026-10-26 18:54:24"
   },
   {
@@ -16,5 +16,11 @@
     "password": "comez",
     "isDefault": false,
     "addedAt": "2026-10-26 18:54:24"
+  },
+  {
+    "username": "FarmerTester",
+    "password": "testpassword123",
+    "isDefault": true,
+    "addedAt": "2026-10-26 20:43:40"
   }
 ]

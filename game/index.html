@@ -406,6 +406,17 @@
       border-color: #f5b041;
       color: #fff;
     }
+    .hud-btn-auth {
+      background: rgba(30, 70, 32, 0.9);
+      border-color: rgba(129, 199, 132, 0.6);
+      color: #c8e6c9;
+      font-size: 12px;
+    }
+    .hud-btn-auth:hover {
+      background: rgba(46, 125, 50, 0.98);
+      border-color: #a5d6a7;
+      color: #fff;
+    }
 
     /* Loading overlay */
     #loading-overlay {
@@ -924,6 +935,7 @@
           <button id="quickNotepadBtn" class="hud-btn" title="Not Defteri">📝</button>
           <button id="quickMuteBtn" class="hud-btn" title="Ses Aç/Kapat">🔊</button>
           <button id="openSettingsBtn" class="hud-btn hud-btn-settings" title="Oyun İçi Ayarlar Menüsü">⚙️ Ayarlar</button>
+          <button id="openAuthBtn" class="hud-btn hud-btn-auth" title="Hesap Girişi / Kayıt">👤 <span id="hudAuthUser">Giriş / Kayıt</span></button>
         </div>
       </div>
 
@@ -1098,30 +1110,78 @@
     </div>
   </div>
 
-  <!-- Account Switcher & Remember Login Modal -->
+  <!-- Dedicated Login & Registration Modal -->
   <div class="modal-backdrop" id="accountModal">
-    <div class="simple-card">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-        <h3 style="color:#9fe659;">🌾 Vanilla Çiftlik & Hesap Kaydı</h3>
-        <div style="display:flex; gap:8px; align-items:center;">
-          <button class="btn-action" style="padding:3px 8px; font-size:11px; background:#a93226;" onclick="logoutCurrentAccount()">🚪 Çıkış Yap</button>
-          <button class="window-btn" id="closeAccountBtn">✕</button>
+    <div class="simple-card" style="max-width: 440px; width: 92%; padding: 20px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h3 style="color:#9fe659; font-size: 16px; margin:0;">🌾 Çiftlik Hesabı & Giriş</h3>
+        <button class="window-btn" id="closeAccountBtn">✕</button>
+      </div>
+
+      <!-- Current Logged In Status (if logged in) -->
+      <div id="authCurrentStatus" style="display:none; background:rgba(46,125,50,0.22); border:1px solid #4caf50; border-radius:6px; padding:10px 12px; margin-bottom:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div style="font-size:12px; color:#c8e6c9;">
+            🌾 Aktif Çiftlik: <strong id="authCurrentUserName" style="color:#fff; font-size:13px;">-</strong>
+          </div>
+          <button class="btn-action" style="padding:4px 10px; font-size:11px; background:#b91c1c; color:#fff;" onclick="logoutCurrentAccount()">🚪 Çıkış Yap</button>
         </div>
       </div>
 
-      <p style="font-size:12px; color:#95b59e; margin-bottom:14px; line-height:1.4;">
-        Özel sunucunuzda %100 vanilla başlangıç (Seviye 1, 2.500 Para, 20 Altın, 6 Tarla). Çarkıfelekteki büyük ödül şansı %60 olarak aktiftir!
-      </p>
+      <!-- Tab Buttons: Giriş Yap | Kayıt Ol -->
+      <div style="display:flex; gap:6px; margin-bottom:14px; border-bottom:1px solid #2f5235; padding-bottom:8px;">
+        <button id="tabBtnLogin" class="btn-action active" style="flex:1; justify-content:center; font-weight:bold; font-size:13px; padding:6px 0;">🚀 Giriş Yap</button>
+        <button id="tabBtnRegister" class="btn-action" style="flex:1; justify-content:center; font-weight:bold; font-size:13px; padding:6px 0;">🌱 Yeni Kayıt</button>
+      </div>
 
-      <div id="accountsList"></div>
-
-      <div style="border-top:1px solid #2f5235; padding-top:12px; margin-top:12px;">
-        <h4 style="font-size:12px; color:#c4f796; margin-bottom:8px;">+ Sıfırdan Yeni Vanilla Çiftlik Oluştur:</h4>
-        <div style="display:flex; flex-direction:column; gap:8px;">
-          <input type="text" id="newAccountUser" class="select-dropdown" placeholder="Kullanıcı Adı" />
-          <input type="password" id="newAccountPass" class="select-dropdown" placeholder="Şifre" />
-          <button class="btn-action" id="addAccountBtn" style="justify-content:center; background:#2e7d32; font-weight:bold;">🎉 Yeni Çiftlik Aç ve Başla</button>
+      <!-- FORM 1: GİRİŞ YAP -->
+      <div id="authLoginForm">
+        <p style="font-size:12px; color:#95b59e; margin-bottom:10px; line-height:1.4;">
+          Kayıtlı kullanıcı adı ve şifrenizi girerek çiftliğinize anında bağlanın:
+        </p>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <div>
+            <label style="font-size:11px; color:#a3d9a5; font-weight:bold; display:block; margin-bottom:3px;">Kullanıcı Adı:</label>
+            <input type="text" id="authLoginUser" class="select-dropdown" style="width:100%; box-sizing:border-box;" placeholder="Kullanıcı Adı" autocomplete="username" />
+          </div>
+          <div>
+            <label style="font-size:11px; color:#a3d9a5; font-weight:bold; display:block; margin-bottom:3px;">Şifre:</label>
+            <input type="password" id="authLoginPass" class="select-dropdown" style="width:100%; box-sizing:border-box;" placeholder="Şifreniz" autocomplete="current-password" />
+          </div>
+          <div id="authLoginFeedback" style="font-size:12px; min-height:16px;"></div>
+          <button class="btn-action" id="btnDoLogin" style="justify-content:center; background:#2e7d32; color:#fff; font-weight:bold; padding:8px 0; font-size:13px;">🚀 Giriş Yap</button>
         </div>
+        <div style="margin-top:12px; text-align:center; font-size:11px; color:#85a88e;">
+          Hesabınız yok mu? <a href="#" id="linkSwitchToRegister" style="color:#9fe659; font-weight:bold; text-decoration:underline;">Buradan yeni çiftlik açın</a>
+        </div>
+      </div>
+
+      <!-- FORM 2: YENİ KAYIT -->
+      <div id="authRegisterForm" style="display:none;">
+        <p style="font-size:12px; color:#95b59e; margin-bottom:10px; line-height:1.4;">
+          Yeni bir kullanıcı adı ve şifre belirleyin. Sunucuda anında %100 vanilla başlangıçlı çiftliğiniz oluşturulur:
+        </p>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <div>
+            <label style="font-size:11px; color:#a3d9a5; font-weight:bold; display:block; margin-bottom:3px;">Kullanıcı Adı:</label>
+            <input type="text" id="authRegUser" class="select-dropdown" style="width:100%; box-sizing:border-box;" placeholder="Kullanıcı Adı" autocomplete="username" />
+          </div>
+          <div>
+            <label style="font-size:11px; color:#a3d9a5; font-weight:bold; display:block; margin-bottom:3px;">Şifre:</label>
+            <input type="password" id="authRegPass" class="select-dropdown" style="width:100%; box-sizing:border-box;" placeholder="Şifre" autocomplete="new-password" />
+          </div>
+          <div id="authRegFeedback" style="font-size:12px; min-height:16px;"></div>
+          <button class="btn-action" id="btnDoRegister" style="justify-content:center; background:#2e7d32; color:#fff; font-weight:bold; padding:8px 0; font-size:13px;">🌱 Kayıt Ol ve Başla</button>
+        </div>
+        <div style="margin-top:12px; text-align:center; font-size:11px; color:#85a88e;">
+          Zaten hesabınız var mı? <a href="#" id="linkSwitchToLogin" style="color:#9fe659; font-weight:bold; text-decoration:underline;">Giriş Yap</a>
+        </div>
+      </div>
+
+      <!-- Cihazda Hatırlanan Hesaplar (Hızlı Giriş) -->
+      <div id="savedAccountsSection" style="border-top:1px solid #2f5235; padding-top:10px; margin-top:14px; display:none;">
+        <div style="font-size:11px; color:#81c784; font-weight:bold; margin-bottom:6px;">💾 Bu Cihazda Kayıtlı Hesaplar:</div>
+        <div id="accountsList"></div>
       </div>
     </div>
   </div>
@@ -1996,14 +2056,30 @@
     checkKeepAlive();
 
     // ========================================================
-    // 11. MULTI-ACCOUNT SWITCHER & REMEMBER LOGIN
+    // 11. DEDICATED AUTH & REGISTRATION SYSTEM
     // ========================================================
+    const openAuthBtn = document.getElementById('openAuthBtn');
+    const hudAuthUser = document.getElementById('hudAuthUser');
     const accountModal = document.getElementById('accountModal');
     const closeAccountBtn = document.getElementById('closeAccountBtn');
+    const authCurrentStatus = document.getElementById('authCurrentStatus');
+    const authCurrentUserName = document.getElementById('authCurrentUserName');
+    const tabBtnLogin = document.getElementById('tabBtnLogin');
+    const tabBtnRegister = document.getElementById('tabBtnRegister');
+    const authLoginForm = document.getElementById('authLoginForm');
+    const authRegisterForm = document.getElementById('authRegisterForm');
+    const authLoginUser = document.getElementById('authLoginUser');
+    const authLoginPass = document.getElementById('authLoginPass');
+    const authLoginFeedback = document.getElementById('authLoginFeedback');
+    const btnDoLogin = document.getElementById('btnDoLogin');
+    const authRegUser = document.getElementById('authRegUser');
+    const authRegPass = document.getElementById('authRegPass');
+    const authRegFeedback = document.getElementById('authRegFeedback');
+    const btnDoRegister = document.getElementById('btnDoRegister');
+    const linkSwitchToRegister = document.getElementById('linkSwitchToRegister');
+    const linkSwitchToLogin = document.getElementById('linkSwitchToLogin');
+    const savedAccountsSection = document.getElementById('savedAccountsSection');
     const accountsList = document.getElementById('accountsList');
-    const addAccountBtn = document.getElementById('addAccountBtn');
-    const newAccountUser = document.getElementById('newAccountUser');
-    const newAccountPass = document.getElementById('newAccountPass');
     const btnOpenAccountFromSettings = document.getElementById('btnOpenAccountFromSettings');
 
     function getAccounts() {
@@ -2013,9 +2089,42 @@
       localStorage.setItem('farmer_accounts_v2', JSON.stringify(accs));
     }
 
-    async function syncAccountsWithServer() {
-      return getAccounts();
+    function updateAuthStatusUI() {
+      const activeUser = localStorage.getItem('farmer_last_user');
+      if (activeUser && activeUser !== 'Guest') {
+        if (hudAuthUser) hudAuthUser.textContent = activeUser;
+        if (authCurrentStatus) {
+          authCurrentStatus.style.display = 'block';
+          if (authCurrentUserName) authCurrentUserName.textContent = activeUser;
+        }
+      } else {
+        if (hudAuthUser) hudAuthUser.textContent = 'Giriş / Kayıt';
+        if (authCurrentStatus) authCurrentStatus.style.display = 'none';
+      }
     }
+
+    function showLoginTab() {
+      if (tabBtnLogin) tabBtnLogin.classList.add('active');
+      if (tabBtnRegister) tabBtnRegister.classList.remove('active');
+      if (authLoginForm) authLoginForm.style.display = 'block';
+      if (authRegisterForm) authRegisterForm.style.display = 'none';
+      if (authLoginFeedback) authLoginFeedback.innerHTML = '';
+      if (authLoginUser) setTimeout(() => authLoginUser.focus(), 60);
+    }
+
+    function showRegisterTab() {
+      if (tabBtnRegister) tabBtnRegister.classList.add('active');
+      if (tabBtnLogin) tabBtnLogin.classList.remove('active');
+      if (authRegisterForm) authRegisterForm.style.display = 'block';
+      if (authLoginForm) authLoginForm.style.display = 'none';
+      if (authRegFeedback) authRegFeedback.innerHTML = '';
+      if (authRegUser) setTimeout(() => authRegUser.focus(), 60);
+    }
+
+    if (tabBtnLogin) tabBtnLogin.addEventListener('click', showLoginTab);
+    if (tabBtnRegister) tabBtnRegister.addEventListener('click', showRegisterTab);
+    if (linkSwitchToRegister) linkSwitchToRegister.addEventListener('click', (e) => { e.preventDefault(); showRegisterTab(); });
+    if (linkSwitchToLogin) linkSwitchToLogin.addEventListener('click', (e) => { e.preventDefault(); showLoginTab(); });
 
     window.logoutCurrentAccount = function() {
       localStorage.removeItem('vp_website_session');
@@ -2024,91 +2133,116 @@
       setTimeout(() => location.reload(), 400);
     };
 
-    window.__captureLoginAccount = function(username, password) {
-      if (!username) return;
+    function saveUserSession(uname, pass, data) {
+      localStorage.setItem('farmer_last_user', uname);
+      const session = {
+        idToken: data.idToken,
+        refreshToken: data.refreshToken,
+        expiresAt: Date.now() + (data.expiresIn || 86400) * 1000,
+        loginName: uname
+      };
+      localStorage.setItem('vp_website_session', JSON.stringify(session));
+
       const accs = getAccounts();
-      let existing = accs.find(a => a.username.toLowerCase() === username.toLowerCase());
+      let existing = accs.find(a => a.username.toLowerCase() === uname.toLowerCase());
       if (existing) {
-        if (password) existing.password = password;
+        if (pass) existing.password = pass;
         existing.isDefault = true;
         accs.forEach(a => { if (a !== existing) a.isDefault = false; });
       } else {
         accs.forEach(a => a.isDefault = false);
-        accs.push({
-          username: username,
-          password: password || '',
-          isDefault: true
-        });
+        accs.push({ username: uname, password: pass || '', isDefault: true });
       }
       saveAccounts(accs);
-      localStorage.setItem('farmer_last_user', username);
-      if (typeof renderAccounts === 'function') renderAccounts();
+      updateAuthStatusUI();
+    }
 
-      // VDS Sunucuya kaydet (Farklı cihazlardan / bilgisayarlardan erişim için)
-      fetch('/api/accounts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'save', username: username, password: password || '', isDefault: true })
-      }).catch(() => {});
-    };
+    async function handleLogin() {
+      const user = authLoginUser.value.trim();
+      const pass = authLoginPass.value.trim();
+      if (!user || !pass) {
+        authLoginFeedback.innerHTML = '<span style="color:#ff6b6b; font-weight:bold;">⚠️ Kullanıcı adı ve şifre zorunludur.</span>';
+        return;
+      }
+      authLoginFeedback.innerHTML = '<span style="color:#ffd166;">⏳ Doğrulanıyor...</span>';
+      try {
+        const res = await fetch('/game/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: user, password: pass })
+        });
+        const data = await res.json();
+        if (res.ok && data && data.idToken) {
+          authLoginFeedback.innerHTML = '<span style="color:#69db7c; font-weight:bold;">✅ Giriş başarılı! Çiftlik yükleniyor...</span>';
+          saveUserSession(data.username || user, pass, data);
+          setTimeout(() => location.reload(), 500);
+        } else {
+          authLoginFeedback.innerHTML = `<span style="color:#ff6b6b; font-weight:bold;">❌ ${data.message || 'Hatalı kullanıcı adı veya şifre!'}</span>`;
+        }
+      } catch(err) {
+        authLoginFeedback.innerHTML = `<span style="color:#ff6b6b; font-weight:bold;">❌ Bağlantı hatası: ${err.message}</span>`;
+      }
+    }
+
+    async function handleRegister() {
+      const user = authRegUser.value.trim();
+      const pass = authRegPass.value.trim();
+      if (!user || !pass) {
+        authRegFeedback.innerHTML = '<span style="color:#ff6b6b; font-weight:bold;">⚠️ Kullanıcı adı ve şifre zorunludur.</span>';
+        return;
+      }
+      authRegFeedback.innerHTML = '<span style="color:#ffd166;">⏳ Çiftlik oluşturuluyor...</span>';
+      try {
+        const res = await fetch('/game/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: user, password: pass })
+        });
+        const data = await res.json();
+        if (res.ok && data && data.idToken) {
+          authRegFeedback.innerHTML = '<span style="color:#69db7c; font-weight:bold;">🎉 Vanilla çiftliğiniz açıldı! Başlatılıyor...</span>';
+          saveUserSession(data.username || user, pass, data);
+          setTimeout(() => location.reload(), 500);
+        } else {
+          authRegFeedback.innerHTML = `<span style="color:#ff6b6b; font-weight:bold;">❌ ${data.message || 'Bu kullanıcı adı zaten alınmış!'}</span>`;
+          if (data.message && data.message.includes('alınmış')) {
+            authLoginUser.value = user;
+          }
+        }
+      } catch(err) {
+        authRegFeedback.innerHTML = `<span style="color:#ff6b6b; font-weight:bold;">❌ Sunucu hatası: ${err.message}</span>`;
+      }
+    }
+
+    if (btnDoLogin) btnDoLogin.addEventListener('click', handleLogin);
+    if (authLoginUser) authLoginUser.addEventListener('keydown', (e) => { if (e.key === 'Enter') authLoginPass.focus(); });
+    if (authLoginPass) authLoginPass.addEventListener('keydown', (e) => { if (e.key === 'Enter') handleLogin(); });
+
+    if (btnDoRegister) btnDoRegister.addEventListener('click', handleRegister);
+    if (authRegUser) authRegUser.addEventListener('keydown', (e) => { if (e.key === 'Enter') authRegPass.focus(); });
+    if (authRegPass) authRegPass.addEventListener('keydown', (e) => { if (e.key === 'Enter') handleRegister(); });
 
     window.loginWithAccount = async function(idx) {
       const accs = getAccounts();
       const acc = accs[idx];
       if (!acc) return;
-      if (!acc.password) {
-        showToast('⚠️ Bu hesap için kayıtlı şifre yok. Lütfen şifrenizi girip kaydedin.');
-        return;
-      }
-      showToast(`🌾 ${acc.username} hesabına giriş yapılıyor...`);
-      try {
-        const res = await fetch('/game/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            username: acc.username,
-            password: acc.password,
-            clientId: '391616009590603778'
-          })
-        });
-        const data = await res.json();
-        if (res.ok && data && data.idToken) {
-          const session = {
-            idToken: data.idToken,
-            refreshToken: data.refreshToken,
-            expiresAt: Date.now() + (data.expiresIn || 86400) * 1000,
-            loginName: acc.username
-          };
-          localStorage.setItem('vp_website_session', JSON.stringify(session));
-          localStorage.setItem('farmer_last_user', acc.username);
-          accs.forEach((a, i) => a.isDefault = (i === idx));
-          saveAccounts(accs);
-          renderAccounts();
-
-          // VDS üzerinde varsayılan hesabı güncelle
-          fetch('/api/accounts', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'set_default', username: acc.username })
-          }).catch(() => {});
-
-          showToast(`✅ Giriş başarılı! Oyun başlatılıyor...`);
-          setTimeout(() => location.reload(), 600);
-        } else {
-          showToast(`❌ Giriş başarısız: ${data.message || 'Geçersiz şifre veya kullanıcı'}`);
-        }
-      } catch(err) {
-        showToast(`❌ Giriş hatası: ${err.message}`);
+      authLoginUser.value = acc.username;
+      authLoginPass.value = acc.password || '';
+      showLoginTab();
+      if (acc.password) {
+        handleLogin();
       }
     };
 
     function renderAccounts() {
       const accs = getAccounts();
-      accountsList.innerHTML = '';
+      if (!accountsList || !savedAccountsSection) return;
       if (accs.length === 0) {
-        accountsList.innerHTML = '<p style="font-size:12px; color:#888;">Henüz kayıtlı çiftlik bulunmuyor. Aşağıdan kullanıcı adı ve şifre belirleyip vanilla çiftliğinizi açabilirsiniz.</p>';
+        savedAccountsSection.style.display = 'none';
         return;
       }
+      savedAccountsSection.style.display = 'block';
+      accountsList.innerHTML = '';
       accs.forEach((acc, idx) => {
         const item = document.createElement('div');
         item.className = 'account-item';
@@ -2119,67 +2253,38 @@
           </div>
           <div style="display:flex; gap:6px;">
             <button class="btn-action" style="padding:3px 8px; font-size:11px; background:#2e7d32;" onclick="loginWithAccount(${idx})">🚀 Giriş Yap</button>
-            ${!acc.isDefault ? `<button class="btn-action" style="padding:3px 8px; font-size:11px;" onclick="setDefaultAccount(${idx})">⭐ Varsayılan Yap</button>` : ''}
           </div>
         `;
         accountsList.appendChild(item);
       });
     }
 
-    window.setDefaultAccount = function(idx) {
-      const accs = getAccounts();
-      if (!accs[idx]) return;
-      accs.forEach((a, i) => a.isDefault = (i === idx));
-      saveAccounts(accs);
-      renderAccounts();
-      showToast(`⭐ Varsayılan hesap ayarlandı: ${accs[idx].username}`);
-      fetch('/api/accounts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'set_default', username: accs[idx].username })
-      }).catch(() => {});
-    };
-
-    btnOpenAccountFromSettings.addEventListener('click', async () => {
-      await syncAccountsWithServer();
+    function openAuthModal() {
+      updateAuthStatusUI();
       renderAccounts();
       accountModal.classList.add('active');
+      const curUser = localStorage.getItem('farmer_last_user');
+      if (curUser) {
+        authLoginUser.value = curUser;
+      }
+    }
+
+    if (openAuthBtn) openAuthBtn.addEventListener('click', openAuthModal);
+    if (btnOpenAccountFromSettings) btnOpenAccountFromSettings.addEventListener('click', () => {
+      openAuthModal();
       settingsModal.classList.remove('active');
     });
-    closeAccountBtn.addEventListener('click', () => accountModal.classList.remove('active'));
-    addAccountBtn.addEventListener('click', async () => {
-      const name = newAccountUser.value.trim();
-      const pass = newAccountPass.value.trim();
-      if (!name || !pass) {
-        showToast('⚠️ Lütfen kullanıcı adı ve şifre belirleyin.');
-        return;
-      }
-      showToast(`🌾 ${name} için vanilla çiftlik oluşturuluyor...`);
-      try {
-        const res = await fetch('/game/api/auth/register', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: name, password: pass })
-        });
-        const data = await res.json();
-        if (res.ok && data && data.idToken) {
-          const session = {
-            idToken: data.idToken,
-            refreshToken: data.refreshToken,
-            expiresAt: Date.now() + (data.expiresIn || 86400) * 1000,
-            loginName: name
-          };
-          localStorage.setItem('vp_website_session', JSON.stringify(session));
-          localStorage.setItem('farmer_last_user', name);
-          showToast(`🎉 Vanilla Çiftliğiniz Açıldı! Başlatılıyor...`);
-          setTimeout(() => location.reload(), 600);
-        } else {
-          showToast(`❌ ${data.message || 'Kayıt yapılamadı'}`);
-        }
-      } catch(err) {
-        showToast(`❌ Hata: ${err.message}`);
-      }
-    });
+    if (closeAccountBtn) closeAccountBtn.addEventListener('click', () => accountModal.classList.remove('active'));
+
+    // Initial state
+    updateAuthStatusUI();
+    const curSession = localStorage.getItem('vp_website_session');
+    const curUser = localStorage.getItem('farmer_last_user');
+    if (!curSession && !curUser) {
+      setTimeout(() => {
+        openAuthModal();
+      }, 600);
+    }
 
     // ========================================================
     // 12. OFFLINE BACKUP SYSTEM & WHEEL OF FORTUNE 5X BOOST MODAL

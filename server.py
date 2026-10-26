@@ -903,8 +903,10 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                 return
 
             users = load_users()
-            if username.lower() in users:
-                resp_bytes = json.dumps({"status": "error", "message": "Bu kullanıcı adı zaten alınmış."}).encode('utf-8')
+            save_path = os.path.join(OFFLINE_DIR, f"savegame_{username}.json")
+            lower_path = os.path.join(OFFLINE_DIR, f"savegame_{username.lower()}.json")
+            if username.lower() in users or os.path.exists(save_path) or os.path.exists(lower_path):
+                resp_bytes = json.dumps({"status": "error", "message": "Bu kullanıcı adı zaten alınmış. Lütfen 'Giriş Yap' sekmesini kullanın."}).encode('utf-8')
                 self.send_response(400)
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
                 self.send_header('Content-Length', str(len(resp_bytes)))
@@ -967,7 +969,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             return
 
         # 🌾 AUTH LOGIN for Private Server
-        if IS_OFFLINE_MODE and (norm_path.startswith('/api/auth/login') or norm_path.startswith('/auth/login')):
+        if norm_path.startswith('/api/auth/login') or norm_path.startswith('/auth/login'):
             content_length = int(self.headers.get('Content-Length', 0))
             body = self.rfile.read(content_length) if content_length > 0 else b'{}'
             try:
@@ -975,9 +977,42 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
             except Exception:
                 payload = {}
             username = (payload.get('username') or payload.get('name') or '').strip()
+            if '@' in username:
+                username = username.split('@')[0]
             password = payload.get('password') or ''
+            if not username or not password:
+                resp_bytes = json.dumps({"status": "error", "message": "Kullanıcı adı ve şifre zorunludur."}).encode('utf-8')
+                self.send_response(400)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.send_header('Content-Length', str(len(resp_bytes)))
+                self.end_headers()
+                self.wfile.write(resp_bytes)
+                return
+
             users = load_users()
             u_entry = users.get(username.lower())
+            if not u_entry:
+                save_path = os.path.join(OFFLINE_DIR, f"savegame_{username}.json")
+                lower_path = os.path.join(OFFLINE_DIR, f"savegame_{username.lower()}.json")
+                chosen_path = save_path if os.path.exists(save_path) else (lower_path if os.path.exists(lower_path) else None)
+                if chosen_path:
+                    try:
+                        with open(chosen_path, "r", encoding="utf-8") as f:
+                            sdata = json.load(f)
+                        saved_pw = sdata.get("password")
+                        if not saved_pw or saved_pw == password:
+                            ident = sdata.get("owner_id") or ("0xc200" + secrets.token_hex(30))
+                            u_entry = {
+                                "username": sdata.get("username", username),
+                                "password": password,
+                                "identity": ident,
+                                "createdAt": sdata.get("created_at", time.strftime("%Y-%m-%d %H:%M:%S"))
+                            }
+                            users[username.lower()] = u_entry
+                            save_users(users)
+                    except Exception:
+                        pass
+
             if not u_entry:
                 resp_bytes = json.dumps({"status": "error", "message": "Kullanıcı bulunamadı. Lütfen kayıt olun."}).encode('utf-8')
                 self.send_response(401)
