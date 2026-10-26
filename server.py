@@ -160,12 +160,25 @@ def load_user_save(username=None):
     uname = (username or "Farmer").strip()
     data = db_manager.db_load_farm(uname)
     if data and "farm_tiles" in data:
-        migrated = False
-        if data.get("farm_size", 0) < 32:
-            data["farm_size"] = 32
-            migrated = True
+        tiles = data.get("farm_tiles", [])
+        # Check for corrupted tiles from the old expand bug (duplicate coordinates or abnormal tile count)
+        seen_coords = set()
+        has_overlap = False
+        for t in tiles:
+            coord = (t.get('r', 0), t.get('c', 0))
+            if coord in seen_coords:
+                has_overlap = True
+                break
+            seen_coords.add(coord)
 
-        # Correct object types and dimensions for existing tiles
+        if has_overlap or len(tiles) > 30 or len(tiles) < 18 or data.get("farm_size", 0) < 32:
+            data["farm_size"] = 32
+            data["farm_tiles"] = [dict(t) for t in OFFICIAL_STARTING_TILES]
+            save_user_save(data, uname)
+            return data
+
+        # Correct object types for existing tiles
+        migrated = False
         for t in data.get("farm_tiles", []):
             oid = t.get("object_id", 1)
             if oid >= 3000 and t.get("object_type") != 4:
@@ -179,36 +192,6 @@ def load_user_save(username=None):
             elif 1000 <= oid < 2000 and t.get("object_type") != 1:
                 t["object_type"] = 1
                 migrated = True
-
-            # Trees and animals are 1x1
-            if t.get("object_type") in (1, 2) or oid == 1000:
-                if t.get("size_row") != 1 or t.get("size_col") != 1:
-                    t["size_row"] = 1
-                    t["size_col"] = 1
-                    migrated = True
-
-        # Auto-adjust farm_size to fit all tiles and ensure boundary integrity
-        current_farm_size = int(data.get("farm_size", 32))
-        max_r = max((t.get('r', 0) + t.get('size_row', 1) for t in data.get("farm_tiles", [])), default=0)
-        max_c = max((t.get('c', 0) + t.get('size_col', 1) for t in data.get("farm_tiles", [])), default=0)
-        needed_size = max(current_farm_size, 32)
-        if max_r > needed_size or max_c > needed_size:
-            needed_size = max(needed_size, (((max(max_r, max_c) - 1) // 8) + 1) * 8)
-        if data.get("farm_size") != needed_size:
-            data["farm_size"] = needed_size
-            migrated = True
-
-        # Clamp any tile coordinates that might still exceed farm_size
-        for t in data.get("farm_tiles", []):
-            sr = t.get('size_row', 1)
-            sc = t.get('size_col', 1)
-            if t.get('r', 0) + sr > data["farm_size"]:
-                t['r'] = max(0, data["farm_size"] - sr)
-                migrated = True
-            if t.get('c', 0) + sc > data["farm_size"]:
-                t['c'] = max(0, data["farm_size"] - sc)
-                migrated = True
-
         if migrated:
             save_user_save(data, uname)
         return data
@@ -631,34 +614,17 @@ def build_tag6(req_id, tables=None):
             pkt.extend(struct.pack('<I', len(tname)) + tname)
             pkt.extend(struct.pack('<I', 1)) # rows.length = 1
             pkt.append(0x00) # TableUpdateRows::PersistentTable
-            if tname == b'player':
-                # VariableSize format for player table
-                pkt.append(0x01) # RowSizeHint::VariableSize
-                if insert_data:
-                    pkt.extend(struct.pack('<Q', 1)) # 1 row
-                    pkt.extend(struct.pack('<Q', 0)) # offset 0
-                    pkt.extend(insert_data)
-                else:
-                    pkt.extend(struct.pack('<Q', 0))
-                pkt.append(0x01) # RowSizeHint::VariableSize
-                if delete_data:
-                    pkt.extend(struct.pack('<Q', 1)) # 1 row
-                    pkt.extend(struct.pack('<Q', 0)) # offset 0
-                    pkt.extend(delete_data)
-                else:
-                    pkt.extend(struct.pack('<Q', 0))
-            else:
-                # inserts:
-                pkt.append(0x00) # RowSizeHint::FixedSize
-                pkt.extend(struct.pack('<H', row_len))
-                pkt.extend(struct.pack('<I', len(insert_data)))
-                pkt.extend(insert_data)
-                # deletes:
-                pkt.append(0x00) # RowSizeHint::FixedSize
-                pkt.extend(struct.pack('<H', row_len))
-                pkt.extend(struct.pack('<I', len(delete_data)))
-                if delete_data:
-                    pkt.extend(delete_data)
+            # inserts:
+            pkt.append(0x00) # RowSizeHint::FixedSize
+            pkt.extend(struct.pack('<H', row_len))
+            pkt.extend(struct.pack('<I', len(insert_data)))
+            pkt.extend(insert_data)
+            # deletes:
+            pkt.append(0x00) # RowSizeHint::FixedSize
+            pkt.extend(struct.pack('<H', row_len))
+            pkt.extend(struct.pack('<I', len(delete_data)))
+            if delete_data:
+                pkt.extend(delete_data)
 
     return bytes(pkt)
 
@@ -669,29 +635,18 @@ def get_user_template(username, money=2500, gold=20, xp=0, level=1, farm_size=32
     with open(tmpl_path, 'rb') as f:
         raw = f.read()
     dec = bytearray(brotli.decompress(raw[1:]))
-
-    # 1. Update player table row
-    p = dec.find(DEFAULT_PLAYER_IDENTITY_BYTES, 1500000)
-    if p != -1:
+    pos = dec.find(b'Noxaren\xb8\x0b\x00\x00\x00\x00\x00\x00')
+    if pos != -1:
         name_bytes = (username or "Farmer").encode('utf-8').ljust(7, b' ')[:7]
-        dec[p+44:p+51] = name_bytes
-        dec[p+51:p+59] = struct.pack('<q', int(money))
-        dec[p+59:p+67] = struct.pack('<q', int(gold))
-        dec[p+67:p+75] = struct.pack('<q', int(xp))
-        dec[p+75:p+79] = struct.pack('<I', int(level))
-        dec[p+79] = 1 # online
-        dec[p+80] = 0 # rank
-        dec[p+81] = int(farm_size) & 0xFF # farmSize
-        dec[p+82] = 0 # backgroundId
-
-    # 2. Also update leaderboard / friend entry if present
-    p2 = dec.find(DEFAULT_PLAYER_IDENTITY_BYTES, 600000)
-    if p2 != -1 and p2 < 1000000:
-        name_bytes = (username or "Farmer").encode('utf-8').ljust(7, b' ')[:7]
-        dec[p2+36:p2+43] = name_bytes
-        dec[p2+43:p2+51] = struct.pack('<q', int(money))
-        dec[p2+51:p2+55] = struct.pack('<I', int(level))
-
+        dec[pos:pos+7] = name_bytes
+        dec[pos+7:pos+15] = struct.pack('<q', int(money))
+        dec[pos+15:pos+23] = struct.pack('<q', int(gold))
+        dec[pos+23:pos+31] = struct.pack('<q', int(xp))
+        dec[pos+31:pos+35] = struct.pack('<I', int(level))
+        dec[pos+35] = 1 # online
+        dec[pos+36] = 0 # rank
+        dec[pos+37] = int(farm_size) & 0xFF # farmSize: u8 (32)
+        dec[pos+38] = 0 # backgroundId: u8 (0)
     return bytearray([0x01]) + brotli.compress(bytes(dec), quality=6)
 
 def pack_ws_frame(payload, opcode=2):
@@ -2272,12 +2227,6 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         exp_xp = exp_cfg.get('xp', 100) if exp_cfg else 100
 
                         old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
-                        old_player = make_player_row(
-                            ident_bytes, nickname=username,
-                            money=user_save['money'], gold=user_save['gold'], xp=user_save['xp'],
-                            level=user_save.get('level', 1), farm_size=user_save.get('farm_size', 32)
-                        )
-
                         user_save['farm_size'] = target_size
                         user_save['money'] = max(0, user_save.get('money', 2500) - cost_m)
                         user_save['gold'] = max(0, user_save.get('gold', 20) - cost_g)
@@ -2287,16 +2236,10 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
 
                         save_user_save(user_save, username)
                         new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
-                        new_player = make_player_row(
-                            ident_bytes, nickname=username,
-                            money=user_save['money'], gold=user_save['gold'], xp=user_save['xp'],
-                            level=user_save.get('level', 1), farm_size=user_save['farm_size']
-                        )
                         self.log_message(f"🏞️ Çiftlik Genişletildi: Hedef Boyut {target_size} (+{exp_xp} XP)")
 
                         tag6_pkt = build_tag6(req_id, [
-                            (b'player_wallet', 56, new_wallet, old_wallet),
-                            (b'player', len(new_player), new_player, old_player)
+                            (b'player_wallet', 56, new_wallet, old_wallet)
                         ])
                         safe_send(pack_ws_frame(tag6_pkt))
                         continue
