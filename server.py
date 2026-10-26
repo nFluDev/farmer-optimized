@@ -2865,9 +2865,9 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
     def copyfile(self, source, outputfile):
         length = self.range_length
         try:
+            bufsize = 512 * 1024
             if length is not None:
                 remaining = length
-                bufsize = 64 * 1024
                 while remaining > 0:
                     read_len = min(bufsize, remaining)
                     buf = source.read(read_len)
@@ -2876,7 +2876,6 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                     outputfile.write(buf)
                     remaining -= len(buf)
             else:
-                bufsize = 64 * 1024
                 while True:
                     buf = source.read(bufsize)
                     if not buf:
