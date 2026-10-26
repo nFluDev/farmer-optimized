@@ -164,14 +164,35 @@ def load_user_save(username=None):
     data = db_manager.db_load_farm(uname)
     if data and "farm_tiles" in data:
         tiles = data.get("farm_tiles", [])
-        # Deduplicate tiles safely (keep latest if duplicate coords exist)
-        seen_coords = {}
+        # Deduplicate and remove overlapping fields safely
+        cleaned_tiles = []
         for t in tiles:
-            coord = (t.get('r', 0), t.get('c', 0))
-            seen_coords[coord] = t
-        deduped_tiles = list(seen_coords.values())
-        if len(deduped_tiles) != len(tiles):
-            data["farm_tiles"] = deduped_tiles
+            is_field = (t.get('object_type', 0) == 0 and t.get('object_id', 1) == 1)
+            tr, tc = t.get('r', 0), t.get('c', 0)
+            overlap = False
+            for existing in cleaned_tiles:
+                ex_field = (existing.get('object_type', 0) == 0 and existing.get('object_id', 1) == 1)
+                er, ec = existing.get('r', 0), existing.get('c', 0)
+                if is_field and ex_field:
+                    if abs(tr - er) < 4 and abs(tc - ec) < 4:
+                        overlap = True
+                        break
+                elif not is_field and not ex_field:
+                    if tr == er and tc == ec:
+                        overlap = True
+                        break
+                elif is_field:
+                    if abs(tr - er) < 2 and abs(tc - ec) < 2:
+                        overlap = True
+                        break
+                else:
+                    if abs(er - tr) < 2 and abs(ec - tc) < 2:
+                        overlap = True
+                        break
+            if not overlap:
+                cleaned_tiles.append(t)
+        if len(cleaned_tiles) != len(tiles):
+            data["farm_tiles"] = cleaned_tiles
 
         # Auto-detect expanded farm size based on tile coordinates
         max_c = 0
@@ -501,7 +522,7 @@ def make_resources_row(ident_bytes, spin_tickets=0, money_spin_tickets=0, pass_x
 def make_wallet_row(ident_bytes, money, gold, xp):
     return ident_bytes + struct.pack('<qqq', int(money), int(gold), int(xp))
 
-def make_player_presence(ident_bytes, username, r=16, c=16, target_r=16, target_c=16, move_time=0, travel_ms=1000):
+def make_player_presence(ident_bytes, username, r=16, c=16, target_r=16, target_c=16, move_time=0, travel_ms=1000, location_type=0):
     pp_path = os.path.join(OFFLINE_DIR, "player_presence_template_row.bin")
     if os.path.exists(pp_path):
         with open(pp_path, 'rb') as f:
@@ -509,7 +530,7 @@ def make_player_presence(ident_bytes, username, r=16, c=16, target_r=16, target_
     else:
         pp = bytearray(126)
     pp[:32] = ident_bytes
-    pp[32] = 0 # LocationType: ownFarm
+    pp[32] = int(location_type) & 0xFF # LocationType: 0=ownFarm, 1=visitFarm, 2=marketplace, 3=village
     pp[33:65] = ident_bytes
     name_bytes = (username or "Farmer").encode('utf-8').ljust(7, b' ')[:7]
     pp[65:69] = struct.pack('<I', 7)
@@ -519,6 +540,10 @@ def make_player_presence(ident_bytes, username, r=16, c=16, target_r=16, target_
         arrival = move_time + max(400, travel_ms)
         struct.pack_into('<QQQ', pp, 84, move_time, move_time, arrival)
         struct.pack_into('<Q', pp, 115, move_time)
+    if len(pp) >= 126:
+        pp[108] = 0 if location_type == 0 else 1 # jobType: owner (0) or visitor (1)
+        pp[123] = 1 if location_type == 2 else 0 # atMarketplace
+        pp[125] = 1 if location_type == 3 else 0 # atVillage
     return bytes(pp)
 
 def make_spin_result_row(spin_id, ident_bytes, batch_id, reward_type, wheel_type, reward_data=0):
@@ -575,7 +600,7 @@ def generate_random_quest(quest_id, slot, level=1):
         "expires_at": 0
     }
 
-def make_player_row(ident_bytes, player_id=28751, nickname="Farmer", money=2500, gold=20, xp=0, level=1, online=True, rank=3, farm_size=32, background_id=0, language=0, status_visible=True):
+def make_player_row(ident_bytes, player_id=28751, nickname="Farmer", money=2500, gold=20, xp=0, level=1, online=True, rank=0, farm_size=32, background_id=0, language=0, status_visible=True):
     b = bytearray()
     b.extend(ident_bytes)
     b.extend(struct.pack('<Q', int(player_id)))
@@ -614,7 +639,7 @@ def make_player_full_row(ident_bytes, user_save, farm_size=None):
         xp=user_save.get('xp', 0),
         level=user_save.get('level', 1),
         online=True,
-        rank=user_save.get('rank', 3),
+        rank=user_save.get('rank', 0),
         farm_size=farm_size,
         background_id=user_save.get('background_id', 0),
         language=user_save.get('language', 0),
@@ -1848,6 +1873,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
 
                             user_save['language'] = int(lang)
                             user_save['status_visible'] = status_vis
+                            user_save['rank'] = 0
                             st = user_save.setdefault('user_settings', {})
                             st['join_msg_visible'] = join_msg
                             st['block_friend_requests'] = block_fr
@@ -3004,12 +3030,10 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                     # 🏬 MARKETPLACE REDUCERS
                     if rname == 'join_marketplace':
                         self.log_message(f"🏬 [PAZAR] Pazara gidildi: {username}")
-                        cur_bg = user_save.get('background_id', 0)
-                        cur_season = 1 if cur_bg == 1 else (2 if cur_bg == 2 else 0)
-                        cur_event = 1 if cur_bg == 1 else (7 if cur_bg == 2 else 0)
-                        gc_row = make_global_config_row(cur_season, cur_event)
+                        old_presence = bytes(user_presence)
+                        user_presence = make_player_presence(ident_bytes, username, 16, 16, 16, 16, location_type=2)
                         tag6_pkt = build_tag6(req_id, [
-                            (b'global_config', 20, gc_row, gc_row)
+                            (b'player_presence', 126, user_presence, old_presence)
                         ])
                         safe_send(pack_ws_frame(tag6_pkt))
                         continue
@@ -3018,8 +3042,11 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         self.log_message(f"🏡 [ÇİFTLİK] Çiftliğe dönüldü: {username}")
                         cur_farm_size = user_save.get('farm_size', 32)
                         p_row = make_player_full_row(ident_bytes, user_save, farm_size=cur_farm_size)
+                        old_presence = bytes(user_presence)
+                        user_presence = make_player_presence(ident_bytes, username, 16, 16, 16, 16, location_type=0)
                         tag6_pkt = build_tag6(req_id, [
-                            (b'player', len(p_row), p_row, p_row)
+                            (b'player', len(p_row), p_row, p_row),
+                            (b'player_presence', 126, user_presence, old_presence)
                         ])
                         safe_send(pack_ws_frame(tag6_pkt))
                         continue
@@ -3061,17 +3088,26 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                             crop = int.from_bytes(args[5:7], 'little') if len(args) >= 7 else 0
                             fert = args[7] if len(args) >= 8 else 0
 
-                        target_tile = next((t for t in user_save.get('farm_tiles', []) if t['r'] == r and t['c'] == c), None)
+                        # Match tile: exact or field coverage
+                        def tile_matches(t, cr, cc):
+                            if t['r'] == cr and t['c'] == cc:
+                                return True
+                            if t.get('object_type', 0) == 0:
+                                return abs(t['r'] - cr) <= 2 and abs(t['c'] - cc) <= 2
+                            return False
+
+                        target_tile = next((t for t in user_save.get('farm_tiles', []) if tile_matches(t, r, c)), None)
                         if not target_tile:
-                            max_id = max([t.get('id', 1000000) for t in user_save.get('farm_tiles', [])], default=1000000)
-                            new_id = max(max_id, user_save.get('last_tile_id', 1000000)) + 1
-                            user_save['last_tile_id'] = new_id
-                            target_tile = {'id': new_id, 'r': r, 'c': c, 'crop_id': 0, 'field_state': 1, 'object_id': 1, 'object_type': 0, 'finish_time': 0, 'rotation': 0}
-                            user_save['farm_tiles'].append(target_tile)
+                            tag6_pkt = build_tag6(req_id, [])
+                            safe_send(pack_ws_frame(tag6_pkt))
+                            continue
+
+                        tr = target_tile['r']
+                        tc = target_tile['c']
 
                         now_ms = int(time.time() * 1000)
                         old_tile_bytes = make_starter_tile(
-                            target_tile['id'], ident_bytes, r, c,
+                            target_tile['id'], ident_bytes, tr, tc,
                             crop_id=target_tile.get('crop_id', 0),
                             field_state=target_tile.get('field_state', 1),
                             object_id=target_tile.get('object_id', 1),
@@ -3088,11 +3124,11 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         old_presence = bytes(user_presence)
 
                         # Update player movement visually towards the action tile
-                        dist = max(abs(r - player_r), abs(c - player_c), 1)
+                        dist = max(abs(tr - player_r), abs(tc - player_c), 1)
                         travel_ms = max(400, int((dist / 3.0) * 1000))
-                        user_presence = make_player_presence(ident_bytes, username, player_r, player_c, r, c, move_time=now_ms, travel_ms=travel_ms)
-                        player_r, player_c = r, c
-                        target_r, target_c = r, c
+                        user_presence = make_player_presence(ident_bytes, username, player_r, player_c, tr, tc, move_time=now_ms, travel_ms=travel_ms)
+                        player_r, player_c = tr, tc
+                        target_r, target_c = tr, tc
                         last_move_at = now_ms
                         estimated_arrival_at = now_ms + travel_ms
 
@@ -3263,7 +3299,7 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
 
                         save_user_save(user_save, username)
                         new_tile_bytes = make_starter_tile(
-                            target_tile['id'], ident_bytes, r, c,
+                            target_tile['id'], ident_bytes, tr, tc,
                             crop_id=target_tile.get('crop_id', 0),
                             field_state=target_tile.get('field_state', 1),
                             object_id=target_tile.get('object_id', 1),

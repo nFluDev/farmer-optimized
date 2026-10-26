@@ -140,6 +140,15 @@ def init_db():
                 except Exception:
                     pass
                 try:
+                    cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;")
+                    cur.execute("ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;")
+                except Exception:
+                    pass
+                try:
+                    cur.execute("ALTER TABLE users ALTER COLUMN password DROP NOT NULL;")
+                except Exception:
+                    pass
+                try:
                     cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS data JSONB DEFAULT '{}';")
                 except Exception:
                     pass
@@ -206,13 +215,14 @@ def migrate_json_to_postgres(conn):
                     ident = u.get("identity") or ("0xc200" + secrets.token_hex(30))
                     uname = u.get("username", u_key)
                     cur.execute("""
-                        INSERT INTO users (username, password, identity, data)
-                        VALUES (%s, %s, %s, %s)
+                        INSERT INTO users (username, password, password_hash, identity, data)
+                        VALUES (%s, %s, %s, %s, %s)
                         ON CONFLICT (username) DO UPDATE SET
                             password = EXCLUDED.password,
+                            password_hash = EXCLUDED.password_hash,
                             identity = EXCLUDED.identity,
                             data = EXCLUDED.data;
-                    """, (uname, pwd, ident, Json(u)))
+                    """, (uname, pwd, pwd, ident, Json(u)))
 
             # Migrate saves from offline_data/savegame_*.json and offline_data/saves/*.json
             save_files = []
@@ -328,13 +338,14 @@ def db_save_user(user_record):
         try:
             with conn.cursor() as cur:
                 cur.execute("""
-                    INSERT INTO users (username, password, identity, data)
-                    VALUES (%s, %s, %s, %s)
+                    INSERT INTO users (username, password, password_hash, identity, data)
+                    VALUES (%s, %s, %s, %s, %s)
                     ON CONFLICT (username) DO UPDATE SET
                         password = EXCLUDED.password,
+                        password_hash = EXCLUDED.password_hash,
                         identity = EXCLUDED.identity,
                         data = EXCLUDED.data;
-                """, (username, password, identity, Json(user_record)))
+                """, (username, password, password, identity, Json(user_record)))
         except Exception as e:
             sys.stdout.write(f"⚠️ [PostgreSQL Save User Error] {e}\n")
 

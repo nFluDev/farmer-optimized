@@ -1454,7 +1454,7 @@
     // ========================================================
     // 4. SÜRÜKLE-İŞLE & TOPLU TARLA İŞLEME (CLUSTER HARVEST)
     // ========================================================
-    let gridDragActive = true;
+    let gridDragActive = false;
     let isLeftMouseDown = false;
     let isPanningCamera = false;
     let isSpaceDown = false;
@@ -1464,6 +1464,15 @@
 
     const dragStatusBadge = document.getElementById('dragStatusBadge');
     const settingDragToggle = document.getElementById('settingDragToggle');
+
+    if (dragStatusBadge) {
+      dragStatusBadge.classList.toggle('active-mode', gridDragActive);
+      dragStatusBadge.textContent = gridDragActive ? '⚡ Sürükle: AÇIK' : '⚡ Sürükle: KAPALI';
+    }
+    if (settingDragToggle) {
+      settingDragToggle.classList.toggle('active', gridDragActive);
+      settingDragToggle.textContent = gridDragActive ? 'AÇIK' : 'KAPALI';
+    }
 
     function toggleDragAssist() {
       gridDragActive = !gridDragActive;
@@ -1582,12 +1591,17 @@
     window.addEventListener('mousemove', (e) => {
       if (e.__synthetic) return;
 
+      if (e.buttons !== 1) {
+        isLeftMouseDown = false;
+        return;
+      }
+
       if (isLeftMouseDown && gridDragActive) {
         const dist = Math.hypot(e.clientX - lastClickX, e.clientY - lastClickY);
         // Only trigger multi-tile assist when actively dragging across tiles
-        if (dist >= 20) {
+        if (dist >= 35) {
           const now = performance.now();
-          if (now - lastClickTime >= 35) {
+          if (now - lastClickTime >= 120) {
             lastClickX = e.clientX;
             lastClickY = e.clientY;
             lastClickTime = now;
@@ -1597,12 +1611,15 @@
       }
     }, true);
 
-    window.addEventListener('mouseup', (e) => {
-      if (e.__synthetic) return;
+    window.addEventListener('mouseup', () => {
       isLeftMouseDown = false;
     }, true);
 
     window.addEventListener('blur', () => {
+      isLeftMouseDown = false;
+    });
+
+    window.addEventListener('focus', () => {
       isLeftMouseDown = false;
     });
 
@@ -2018,6 +2035,7 @@
     const closeSettingsBtn = document.getElementById('closeSettingsBtn');
 
     function toggleSettingsModal() {
+      isLeftMouseDown = false;
       settingsModal.classList.toggle('active');
       if (settingsModal.classList.contains('active')) {
         profitModal.classList.remove('active');
