@@ -161,18 +161,29 @@ def load_user_save(username=None):
     data = db_manager.db_load_farm(uname)
     if data and "farm_tiles" in data:
         tiles = data.get("farm_tiles", [])
-        # Check for corrupted tiles from the old expand bug (duplicate coordinates or abnormal tile count)
-        seen_coords = set()
-        has_overlap = False
+        # Deduplicate tiles safely (keep latest if duplicate coords exist)
+        seen_coords = {}
         for t in tiles:
             coord = (t.get('r', 0), t.get('c', 0))
-            if coord in seen_coords:
-                has_overlap = True
-                break
-            seen_coords.add(coord)
+            seen_coords[coord] = t
+        deduped_tiles = list(seen_coords.values())
+        if len(deduped_tiles) != len(tiles):
+            data["farm_tiles"] = deduped_tiles
 
-        if has_overlap or len(tiles) > 30 or len(tiles) < 18 or data.get("farm_size", 0) < 32:
-            data["farm_size"] = 32
+        # Auto-detect expanded farm size based on tile coordinates
+        max_c = 0
+        for t in data["farm_tiles"]:
+            max_c = max(max_c, t.get('r', 0), t.get('c', 0))
+        cur_size = data.get("farm_size", 32)
+        if max_c >= 48 and cur_size < 56:
+            cur_size = 56
+        elif max_c >= 40 and cur_size < 48:
+            cur_size = 48
+        elif max_c >= 28 and cur_size < 40:
+            cur_size = 40
+        data["farm_size"] = max(32, cur_size)
+
+        if not data["farm_tiles"]:
             data["farm_tiles"] = [dict(t) for t in OFFICIAL_STARTING_TILES]
             save_user_save(data, uname)
             return data
@@ -524,6 +535,23 @@ def make_player_row(ident_bytes, player_id=28751, nickname="Farmer", money=2500,
     b.extend(struct.pack('<Q', now_micros)) # createdAt
     b.append(1) # tutorialDone
     return bytes(b)
+
+def make_player_full_row(ident_bytes, user_save, farm_size=None):
+    if farm_size is None:
+        farm_size = user_save.get('farm_size', 32)
+    return make_player_row(
+        ident_bytes,
+        player_id=user_save.get('player_id', 28751),
+        nickname=user_save.get('username', 'Farmer'),
+        money=user_save.get('money', 2500),
+        gold=user_save.get('gold', 20),
+        xp=user_save.get('xp', 0),
+        level=user_save.get('level', 1),
+        online=True,
+        rank=user_save.get('rank', 3),
+        farm_size=farm_size,
+        background_id=user_save.get('background_id', 1)
+    )
 
 def build_tag4(tables):
     if not tables:
@@ -2226,7 +2254,10 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
                         cost_g = exp_cfg.get('cost_gold', 0) if exp_cfg else 0
                         exp_xp = exp_cfg.get('xp', 100) if exp_cfg else 100
 
+                        old_farm_size = user_save.get('farm_size', 32)
                         old_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                        old_player = make_player_full_row(ident_bytes, user_save, farm_size=old_farm_size)
+
                         user_save['farm_size'] = target_size
                         user_save['money'] = max(0, user_save.get('money', 2500) - cost_m)
                         user_save['gold'] = max(0, user_save.get('gold', 20) - cost_g)
@@ -2236,9 +2267,11 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
 
                         save_user_save(user_save, username)
                         new_wallet = make_wallet_row(ident_bytes, user_save['money'], user_save['gold'], user_save['xp'])
+                        new_player = make_player_full_row(ident_bytes, user_save, farm_size=target_size)
                         self.log_message(f"🏞️ Çiftlik Genişletildi: Hedef Boyut {target_size} (+{exp_xp} XP)")
 
                         tag6_pkt = build_tag6(req_id, [
+                            (b'player', len(new_player), new_player, old_player),
                             (b'player_wallet', 56, new_wallet, old_wallet)
                         ])
                         safe_send(pack_ws_frame(tag6_pkt))
@@ -2253,7 +2286,11 @@ class LocalGameHandler(http.server.SimpleHTTPRequestHandler):
 
                     if rname == 'leave_marketplace':
                         self.log_message(f"🏡 [ÇİFTLİK] Çiftliğe dönüldü: {username}")
-                        tag6_pkt = build_tag6(req_id, [])
+                        cur_farm_size = user_save.get('farm_size', 32)
+                        p_row = make_player_full_row(ident_bytes, user_save, farm_size=cur_farm_size)
+                        tag6_pkt = build_tag6(req_id, [
+                            (b'player', len(p_row), p_row, p_row)
+                        ])
                         safe_send(pack_ws_frame(tag6_pkt))
                         continue
 
