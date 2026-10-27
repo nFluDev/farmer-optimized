@@ -19,3 +19,8 @@ offline_data/my_resources_captured.bin
 Thumbs.db
 .vscode/
 .idea/
+
+# Runtime state written by the server (secrets, shared world documents)
+offline_data/world_*.json
+offline_data/*.tmp
+offline_data/server_secret.key

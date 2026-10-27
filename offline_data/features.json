@@ -1,0 +1,7 @@
+{
+ "_comment": "Feature switches sent to the client (disabled | devOnly | released). The public game ships gifts, layoutBoosts, villageFarm and earlyGame disabled; this private server turns on the ones it implements. Set one to disabled to hide it.",
+ "gifts": "released",
+ "villageFarm": "released",
+ "earlyGame": "released",
+ "layoutBoosts": "released"
+}

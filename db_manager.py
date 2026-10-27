@@ -134,6 +134,13 @@ def init_db():
                         updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
                     );
                 """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS world_state (
+                        key VARCHAR(64) PRIMARY KEY,
+                        data JSONB NOT NULL,
+                        updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+                    );
+                """)
                 # Ensure compatibility columns exist
                 try:
                     cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS password TEXT;")
@@ -160,11 +167,11 @@ def init_db():
                         executed_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
                     );
                 """)
-                cur.execute("SELECT 1 FROM system_migrations WHERE migration_name = 'prod_release_clean_v6';")
+                cur.execute("SELECT 1 FROM system_migrations WHERE migration_name = 'prod_release_clean_v7';")
                 if not cur.fetchone():
                     sys.stdout.write("🧹 [Production Reset] Eski test kullanıcıları ve kayıtları temizleniyor...\n")
                     cur.execute("TRUNCATE TABLE users, player_saves;")
-                    cur.execute("INSERT INTO system_migrations (migration_name) VALUES ('prod_release_clean_v6') ON CONFLICT DO NOTHING;")
+                    cur.execute("INSERT INTO system_migrations (migration_name) VALUES ('prod_release_clean_v7') ON CONFLICT DO NOTHING;")
                     conn.commit()
                     sys.stdout.write("✨ [Production Reset] PostgreSQL kullanıcı ve kayıt tabloları sıfırlandı!\n")
             sys.stdout.write("✅ [PostgreSQL] Bağlantı başarılı ve tablolar hazır!\n")
@@ -179,9 +186,9 @@ def init_db():
     if r:
         sys.stdout.write("⚡ [Redis] Bağlantı başarılı! Hızlı oturum ve veri önbelleği aktif.\n")
         try:
-            if not r.get("farmer:system:prod_release_clean_v6"):
+            if not r.get("farmer:system:prod_release_clean_v7"):
                 r.flushdb()
-                r.set("farmer:system:prod_release_clean_v6", "done")
+                r.set("farmer:system:prod_release_clean_v7", "done")
                 sys.stdout.write("🧹 [Production Reset] Redis önbelleği ve eski oturumlar temizlendi!\n")
         except Exception as re:
             sys.stdout.write(f"⚠️ [Redis Flush Error] {re}\n")
@@ -498,3 +505,54 @@ def db_get_session(token):
         except Exception:
             pass
     return None
+
+
+# ==============================================================================
+# SHARED WORLD STATE (friend links, chat history, refresh tokens): small JSON documents
+# ==============================================================================
+
+def _world_file(key):
+    return os.path.join(OFFLINE_DIR, f"world_{re.sub(r'[^a-z0-9_]', '_', key.lower())}.json")
+
+
+def db_load_world(key, default=None):
+    """Load a shared JSON document: PostgreSQL first, then the local file."""
+    conn = get_pg_connection()
+    if conn:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT data FROM world_state WHERE key = %s;", (key,))
+                row = cur.fetchone()
+                if row and row[0] is not None:
+                    return row[0]
+        except Exception as e:
+            sys.stdout.write(f"⚠️ [PostgreSQL Load World Error] {e}\n")
+    try:
+        with open(_world_file(key), "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def db_save_world(key, data):
+    """Save a shared JSON document to PostgreSQL and (atomically) to the local file."""
+    data = sanitize_null_bytes(data)
+    conn = get_pg_connection()
+    if conn:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    INSERT INTO world_state (key, data, updated_at) VALUES (%s, %s, NOW())
+                    ON CONFLICT (key) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW();
+                """, (key, Json(data)))
+        except Exception as e:
+            sys.stdout.write(f"⚠️ [PostgreSQL Save World Error] {e}\n")
+    try:
+        path = _world_file(key)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception as e:
+        sys.stdout.write(f"⚠️ [JSON Save World Error] {e}\n")
+    return True

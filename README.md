@@ -49,3 +49,26 @@ docker compose up -d
 * 📊 **81 Ekin Karlılık & Seviye Hesaplayıcı:** Oyundaki tüm resmi ekinlerin net saatlik altın ve XP getirilerini seviyenize göre otomatik filtreleyen rehber.
 * 👥 **Çoklu Hesap Yöneticisi:** Oturum çerezlerini kalıcı tutar, hesaplar arası hızlı geçiş ve varsayılan hesap belirleme desteği sunar.
 * 📝 **Taşınabilir Not Defteri:** Çiftlik notlarınızı oyunun üstünde tutabileceğiniz sürüklenip boyutlandırılabilir not alanı.
+
+---
+
+## 👥 Çok Oyunculu, Çoklu Cihaz ve Güvenlik
+
+* **Pazarda birbirinizi görün:** Her hesabın kendi kimliği vardır. Pazarda, ziyaret ettiğiniz çiftlikte ve sohbette diğer oyuncular canlı görünür.
+* **Sohbet:** Çiftlik, pazar ve genel sohbet (genel sohbet 3. seviyeden itibaren), özel mesaj (fısıltı), engelleme.
+* **Arkadaşlık:** İstek gönderme, kabul, ret, silme. Arkadaşınızın çiftliğini ziyaret edebilirsiniz.
+* **İşçi çağırma:** Pazarda gördüğünüz bir oyuncuyu çiftliğinize toprak sürmek veya hasat için çağırabilirsiniz. Çalışan yarı kazancı alır, siz tam hasadı ve %10 bonusu alırsınız.
+* **Ahır hayvanları, makineler (traktör, biçerdöver, ekim ve gübre makinesi), köy, hediye, düzen güçlendiriciler ve başlangıç görevleri** çalışır. `offline_data/features.json` ile kapatılabilir.
+* **Pasif enerji ve yakıt** oyundayken 30 saniyede bir birim yenilenir (günlük sınırla).
+* **Aynı hesapla birden çok cihaz:** Bir cihazda yaptığınız her şey diğerinde anında görünür.
+* **Hesap güvenliği:** Parolalar PBKDF2 ile saklanır, oturumlar imzalıdır, yanlış deneme sınırlaması vardır. Sokete yalnızca geçerli oturum belirteciyle girilir.
+* **Çark oranları:** `offline_data/wheel_odds.json` dosyasından değiştirilir (ödül miktarları oyunun kendi tablosundan gelir). Sayfadaki "Çark oranları" penceresi bu dosyayı canlı gösterir.
+* **Ortam değişkenleri:** `SERVER_SECRET` (oturum imzası için sabit anahtar, isteğe bağlı), `DATABASE_URL`, `REDIS_URL`.
+
+## 🧪 Test
+
+```bash
+python3 tests/test_e2e.py
+```
+
+Gerçek sunucuyu ve sahte istemcileri (iki oyuncu, iki cihaz) çalıştırır; hiçbir veritabanına veya `offline_data/` klasörüne yazmaz.

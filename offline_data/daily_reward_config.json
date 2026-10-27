@@ -1,0 +1,1262 @@
+[
+ {
+  "day": 1,
+  "reward_type": "refresher",
+  "base_amount": 10
+ },
+ {
+  "day": 2,
+  "reward_type": "jobEnergy",
+  "base_amount": 2
+ },
+ {
+  "day": 3,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 4,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 5,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 20
+ },
+ {
+  "day": 6,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 7,
+  "reward_type": "gold",
+  "base_amount": 1
+ },
+ {
+  "day": 8,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 20
+ },
+ {
+  "day": 9,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 10,
+  "reward_type": "feed",
+  "base_amount": 20
+ },
+ {
+  "day": 11,
+  "reward_type": "fuel",
+  "base_amount": 2
+ },
+ {
+  "day": 12,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 13,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 10
+ },
+ {
+  "day": 14,
+  "reward_type": "gold",
+  "base_amount": 2
+ },
+ {
+  "day": 15,
+  "reward_type": "refresher",
+  "base_amount": 10
+ },
+ {
+  "day": 16,
+  "reward_type": "feed",
+  "base_amount": 20
+ },
+ {
+  "day": 17,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 18,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 30
+ },
+ {
+  "day": 19,
+  "reward_type": "premiumFeed",
+  "base_amount": 10
+ },
+ {
+  "day": 20,
+  "reward_type": "refresher",
+  "base_amount": 20
+ },
+ {
+  "day": 21,
+  "reward_type": "gold",
+  "base_amount": 3
+ },
+ {
+  "day": 22,
+  "reward_type": "feed",
+  "base_amount": 20
+ },
+ {
+  "day": 23,
+  "reward_type": "fuel",
+  "base_amount": 2
+ },
+ {
+  "day": 24,
+  "reward_type": "premiumFeed",
+  "base_amount": 30
+ },
+ {
+  "day": 25,
+  "reward_type": "premiumFeed",
+  "base_amount": 10
+ },
+ {
+  "day": 26,
+  "reward_type": "magicDust",
+  "base_amount": 30
+ },
+ {
+  "day": 27,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 28,
+  "reward_type": "gold",
+  "base_amount": 1
+ },
+ {
+  "day": 29,
+  "reward_type": "refresher",
+  "base_amount": 10
+ },
+ {
+  "day": 30,
+  "reward_type": "refresher",
+  "base_amount": 20
+ },
+ {
+  "day": 31,
+  "reward_type": "jobEnergy",
+  "base_amount": 1
+ },
+ {
+  "day": 32,
+  "reward_type": "fertilizer",
+  "base_amount": 40
+ },
+ {
+  "day": 33,
+  "reward_type": "xp",
+  "base_amount": 600
+ },
+ {
+  "day": 34,
+  "reward_type": "refresher",
+  "base_amount": 20
+ },
+ {
+  "day": 35,
+  "reward_type": "gold",
+  "base_amount": 2
+ },
+ {
+  "day": 36,
+  "reward_type": "jobEnergy",
+  "base_amount": 3
+ },
+ {
+  "day": 37,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 38,
+  "reward_type": "refresher",
+  "base_amount": 20
+ },
+ {
+  "day": 39,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 30
+ },
+ {
+  "day": 40,
+  "reward_type": "fertilizer",
+  "base_amount": 20
+ },
+ {
+  "day": 41,
+  "reward_type": "feed",
+  "base_amount": 40
+ },
+ {
+  "day": 42,
+  "reward_type": "gold",
+  "base_amount": 3
+ },
+ {
+  "day": 43,
+  "reward_type": "magicDust",
+  "base_amount": 15
+ },
+ {
+  "day": 44,
+  "reward_type": "fuel",
+  "base_amount": 2
+ },
+ {
+  "day": 45,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 46,
+  "reward_type": "magicDust",
+  "base_amount": 30
+ },
+ {
+  "day": 47,
+  "reward_type": "premiumFeed",
+  "base_amount": 20
+ },
+ {
+  "day": 48,
+  "reward_type": "fuel",
+  "base_amount": 3
+ },
+ {
+  "day": 49,
+  "reward_type": "gold",
+  "base_amount": 1
+ },
+ {
+  "day": 50,
+  "reward_type": "premiumFeed",
+  "base_amount": 20
+ },
+ {
+  "day": 51,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 52,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 10
+ },
+ {
+  "day": 53,
+  "reward_type": "feed",
+  "base_amount": 40
+ },
+ {
+  "day": 54,
+  "reward_type": "magicDust",
+  "base_amount": 30
+ },
+ {
+  "day": 55,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 56,
+  "reward_type": "gold",
+  "base_amount": 2
+ },
+ {
+  "day": 57,
+  "reward_type": "fuel",
+  "base_amount": 3
+ },
+ {
+  "day": 58,
+  "reward_type": "refresher",
+  "base_amount": 20
+ },
+ {
+  "day": 59,
+  "reward_type": "fertilizer",
+  "base_amount": 40
+ },
+ {
+  "day": 60,
+  "reward_type": "jobEnergy",
+  "base_amount": 3
+ },
+ {
+  "day": 61,
+  "reward_type": "refresher",
+  "base_amount": 10
+ },
+ {
+  "day": 62,
+  "reward_type": "fertilizer",
+  "base_amount": 40
+ },
+ {
+  "day": 63,
+  "reward_type": "gold",
+  "base_amount": 3
+ },
+ {
+  "day": 64,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 10
+ },
+ {
+  "day": 65,
+  "reward_type": "feed",
+  "base_amount": 40
+ },
+ {
+  "day": 66,
+  "reward_type": "magicDust",
+  "base_amount": 30
+ },
+ {
+  "day": 67,
+  "reward_type": "fuel",
+  "base_amount": 1
+ },
+ {
+  "day": 68,
+  "reward_type": "premiumFeed",
+  "base_amount": 20
+ },
+ {
+  "day": 69,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 70,
+  "reward_type": "gold",
+  "base_amount": 1
+ },
+ {
+  "day": 71,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 20
+ },
+ {
+  "day": 72,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 73,
+  "reward_type": "premiumFeed",
+  "base_amount": 10
+ },
+ {
+  "day": 74,
+  "reward_type": "magicDust",
+  "base_amount": 30
+ },
+ {
+  "day": 75,
+  "reward_type": "xp",
+  "base_amount": 600
+ },
+ {
+  "day": 76,
+  "reward_type": "feed",
+  "base_amount": 20
+ },
+ {
+  "day": 77,
+  "reward_type": "gold",
+  "base_amount": 2
+ },
+ {
+  "day": 78,
+  "reward_type": "magicDust",
+  "base_amount": 30
+ },
+ {
+  "day": 79,
+  "reward_type": "premiumFeed",
+  "base_amount": 10
+ },
+ {
+  "day": 80,
+  "reward_type": "fertilizer",
+  "base_amount": 40
+ },
+ {
+  "day": 81,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 82,
+  "reward_type": "jobEnergy",
+  "base_amount": 1
+ },
+ {
+  "day": 83,
+  "reward_type": "fertilizer",
+  "base_amount": 40
+ },
+ {
+  "day": 84,
+  "reward_type": "gold",
+  "base_amount": 3
+ },
+ {
+  "day": 85,
+  "reward_type": "refresher",
+  "base_amount": 10
+ },
+ {
+  "day": 86,
+  "reward_type": "jobEnergy",
+  "base_amount": 2
+ },
+ {
+  "day": 87,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 88,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 89,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 20
+ },
+ {
+  "day": 90,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 91,
+  "reward_type": "gold",
+  "base_amount": 1
+ },
+ {
+  "day": 92,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 20
+ },
+ {
+  "day": 93,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 94,
+  "reward_type": "feed",
+  "base_amount": 20
+ },
+ {
+  "day": 95,
+  "reward_type": "fuel",
+  "base_amount": 2
+ },
+ {
+  "day": 96,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 97,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 10
+ },
+ {
+  "day": 98,
+  "reward_type": "gold",
+  "base_amount": 2
+ },
+ {
+  "day": 99,
+  "reward_type": "refresher",
+  "base_amount": 10
+ },
+ {
+  "day": 100,
+  "reward_type": "feed",
+  "base_amount": 20
+ },
+ {
+  "day": 101,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 102,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 30
+ },
+ {
+  "day": 103,
+  "reward_type": "premiumFeed",
+  "base_amount": 10
+ },
+ {
+  "day": 104,
+  "reward_type": "refresher",
+  "base_amount": 20
+ },
+ {
+  "day": 105,
+  "reward_type": "gold",
+  "base_amount": 3
+ },
+ {
+  "day": 106,
+  "reward_type": "feed",
+  "base_amount": 20
+ },
+ {
+  "day": 107,
+  "reward_type": "fuel",
+  "base_amount": 2
+ },
+ {
+  "day": 108,
+  "reward_type": "premiumFeed",
+  "base_amount": 30
+ },
+ {
+  "day": 109,
+  "reward_type": "premiumFeed",
+  "base_amount": 10
+ },
+ {
+  "day": 110,
+  "reward_type": "magicDust",
+  "base_amount": 30
+ },
+ {
+  "day": 111,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 112,
+  "reward_type": "gold",
+  "base_amount": 1
+ },
+ {
+  "day": 113,
+  "reward_type": "refresher",
+  "base_amount": 10
+ },
+ {
+  "day": 114,
+  "reward_type": "refresher",
+  "base_amount": 20
+ },
+ {
+  "day": 115,
+  "reward_type": "jobEnergy",
+  "base_amount": 1
+ },
+ {
+  "day": 116,
+  "reward_type": "fertilizer",
+  "base_amount": 40
+ },
+ {
+  "day": 117,
+  "reward_type": "xp",
+  "base_amount": 600
+ },
+ {
+  "day": 118,
+  "reward_type": "refresher",
+  "base_amount": 20
+ },
+ {
+  "day": 119,
+  "reward_type": "gold",
+  "base_amount": 2
+ },
+ {
+  "day": 120,
+  "reward_type": "jobEnergy",
+  "base_amount": 3
+ },
+ {
+  "day": 121,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 122,
+  "reward_type": "refresher",
+  "base_amount": 20
+ },
+ {
+  "day": 123,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 30
+ },
+ {
+  "day": 124,
+  "reward_type": "fertilizer",
+  "base_amount": 20
+ },
+ {
+  "day": 125,
+  "reward_type": "feed",
+  "base_amount": 40
+ },
+ {
+  "day": 126,
+  "reward_type": "gold",
+  "base_amount": 3
+ },
+ {
+  "day": 127,
+  "reward_type": "magicDust",
+  "base_amount": 15
+ },
+ {
+  "day": 128,
+  "reward_type": "fuel",
+  "base_amount": 2
+ },
+ {
+  "day": 129,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 130,
+  "reward_type": "magicDust",
+  "base_amount": 30
+ },
+ {
+  "day": 131,
+  "reward_type": "premiumFeed",
+  "base_amount": 20
+ },
+ {
+  "day": 132,
+  "reward_type": "fuel",
+  "base_amount": 3
+ },
+ {
+  "day": 133,
+  "reward_type": "gold",
+  "base_amount": 1
+ },
+ {
+  "day": 134,
+  "reward_type": "premiumFeed",
+  "base_amount": 20
+ },
+ {
+  "day": 135,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 136,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 10
+ },
+ {
+  "day": 137,
+  "reward_type": "feed",
+  "base_amount": 40
+ },
+ {
+  "day": 138,
+  "reward_type": "xp",
+  "base_amount": 600
+ },
+ {
+  "day": 139,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 140,
+  "reward_type": "gold",
+  "base_amount": 2
+ },
+ {
+  "day": 141,
+  "reward_type": "fuel",
+  "base_amount": 3
+ },
+ {
+  "day": 142,
+  "reward_type": "xp",
+  "base_amount": 600
+ },
+ {
+  "day": 143,
+  "reward_type": "fertilizer",
+  "base_amount": 40
+ },
+ {
+  "day": 144,
+  "reward_type": "jobEnergy",
+  "base_amount": 3
+ },
+ {
+  "day": 145,
+  "reward_type": "refresher",
+  "base_amount": 10
+ },
+ {
+  "day": 146,
+  "reward_type": "fertilizer",
+  "base_amount": 40
+ },
+ {
+  "day": 147,
+  "reward_type": "gold",
+  "base_amount": 3
+ },
+ {
+  "day": 148,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 10
+ },
+ {
+  "day": 149,
+  "reward_type": "feed",
+  "base_amount": 40
+ },
+ {
+  "day": 150,
+  "reward_type": "magicDust",
+  "base_amount": 30
+ },
+ {
+  "day": 151,
+  "reward_type": "fuel",
+  "base_amount": 1
+ },
+ {
+  "day": 152,
+  "reward_type": "premiumFeed",
+  "base_amount": 20
+ },
+ {
+  "day": 153,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 154,
+  "reward_type": "gold",
+  "base_amount": 1
+ },
+ {
+  "day": 155,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 20
+ },
+ {
+  "day": 156,
+  "reward_type": "refresher",
+  "base_amount": 20
+ },
+ {
+  "day": 157,
+  "reward_type": "premiumFeed",
+  "base_amount": 10
+ },
+ {
+  "day": 158,
+  "reward_type": "magicDust",
+  "base_amount": 30
+ },
+ {
+  "day": 159,
+  "reward_type": "xp",
+  "base_amount": 600
+ },
+ {
+  "day": 160,
+  "reward_type": "feed",
+  "base_amount": 20
+ },
+ {
+  "day": 161,
+  "reward_type": "gold",
+  "base_amount": 2
+ },
+ {
+  "day": 162,
+  "reward_type": "feed",
+  "base_amount": 60
+ },
+ {
+  "day": 163,
+  "reward_type": "premiumFeed",
+  "base_amount": 10
+ },
+ {
+  "day": 164,
+  "reward_type": "fertilizer",
+  "base_amount": 40
+ },
+ {
+  "day": 165,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 166,
+  "reward_type": "xp",
+  "base_amount": 600
+ },
+ {
+  "day": 167,
+  "reward_type": "fertilizer",
+  "base_amount": 40
+ },
+ {
+  "day": 168,
+  "reward_type": "gold",
+  "base_amount": 3
+ },
+ {
+  "day": 169,
+  "reward_type": "refresher",
+  "base_amount": 10
+ },
+ {
+  "day": 170,
+  "reward_type": "jobEnergy",
+  "base_amount": 2
+ },
+ {
+  "day": 171,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 172,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 173,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 20
+ },
+ {
+  "day": 174,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 175,
+  "reward_type": "gold",
+  "base_amount": 1
+ },
+ {
+  "day": 176,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 20
+ },
+ {
+  "day": 177,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 178,
+  "reward_type": "xp",
+  "base_amount": 600
+ },
+ {
+  "day": 179,
+  "reward_type": "fuel",
+  "base_amount": 2
+ },
+ {
+  "day": 180,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 181,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 10
+ },
+ {
+  "day": 182,
+  "reward_type": "gold",
+  "base_amount": 2
+ },
+ {
+  "day": 183,
+  "reward_type": "refresher",
+  "base_amount": 10
+ },
+ {
+  "day": 184,
+  "reward_type": "feed",
+  "base_amount": 20
+ },
+ {
+  "day": 185,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 186,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 30
+ },
+ {
+  "day": 187,
+  "reward_type": "premiumFeed",
+  "base_amount": 10
+ },
+ {
+  "day": 188,
+  "reward_type": "refresher",
+  "base_amount": 20
+ },
+ {
+  "day": 189,
+  "reward_type": "gold",
+  "base_amount": 3
+ },
+ {
+  "day": 190,
+  "reward_type": "feed",
+  "base_amount": 20
+ },
+ {
+  "day": 191,
+  "reward_type": "fuel",
+  "base_amount": 2
+ },
+ {
+  "day": 192,
+  "reward_type": "premiumFeed",
+  "base_amount": 30
+ },
+ {
+  "day": 193,
+  "reward_type": "xp",
+  "base_amount": 600
+ },
+ {
+  "day": 194,
+  "reward_type": "magicDust",
+  "base_amount": 30
+ },
+ {
+  "day": 195,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 196,
+  "reward_type": "gold",
+  "base_amount": 1
+ },
+ {
+  "day": 197,
+  "reward_type": "refresher",
+  "base_amount": 10
+ },
+ {
+  "day": 198,
+  "reward_type": "feed",
+  "base_amount": 60
+ },
+ {
+  "day": 199,
+  "reward_type": "jobEnergy",
+  "base_amount": 1
+ },
+ {
+  "day": 200,
+  "reward_type": "fertilizer",
+  "base_amount": 40
+ },
+ {
+  "day": 201,
+  "reward_type": "xp",
+  "base_amount": 600
+ },
+ {
+  "day": 202,
+  "reward_type": "refresher",
+  "base_amount": 20
+ },
+ {
+  "day": 203,
+  "reward_type": "gold",
+  "base_amount": 2
+ },
+ {
+  "day": 204,
+  "reward_type": "jobEnergy",
+  "base_amount": 3
+ },
+ {
+  "day": 205,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 206,
+  "reward_type": "refresher",
+  "base_amount": 20
+ },
+ {
+  "day": 207,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 30
+ },
+ {
+  "day": 208,
+  "reward_type": "fertilizer",
+  "base_amount": 20
+ },
+ {
+  "day": 209,
+  "reward_type": "feed",
+  "base_amount": 40
+ },
+ {
+  "day": 210,
+  "reward_type": "gold",
+  "base_amount": 3
+ },
+ {
+  "day": 211,
+  "reward_type": "magicDust",
+  "base_amount": 15
+ },
+ {
+  "day": 212,
+  "reward_type": "fuel",
+  "base_amount": 2
+ },
+ {
+  "day": 213,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 214,
+  "reward_type": "magicDust",
+  "base_amount": 30
+ },
+ {
+  "day": 215,
+  "reward_type": "premiumFeed",
+  "base_amount": 20
+ },
+ {
+  "day": 216,
+  "reward_type": "fuel",
+  "base_amount": 3
+ },
+ {
+  "day": 217,
+  "reward_type": "gold",
+  "base_amount": 1
+ },
+ {
+  "day": 218,
+  "reward_type": "premiumFeed",
+  "base_amount": 20
+ },
+ {
+  "day": 219,
+  "reward_type": "jobEnergy",
+  "base_amount": 3
+ },
+ {
+  "day": 220,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 10
+ },
+ {
+  "day": 221,
+  "reward_type": "xp",
+  "base_amount": 600
+ },
+ {
+  "day": 222,
+  "reward_type": "magicDust",
+  "base_amount": 30
+ },
+ {
+  "day": 223,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 224,
+  "reward_type": "gold",
+  "base_amount": 2
+ },
+ {
+  "day": 225,
+  "reward_type": "fuel",
+  "base_amount": 3
+ },
+ {
+  "day": 226,
+  "reward_type": "refresher",
+  "base_amount": 20
+ },
+ {
+  "day": 227,
+  "reward_type": "fertilizer",
+  "base_amount": 40
+ },
+ {
+  "day": 228,
+  "reward_type": "jobEnergy",
+  "base_amount": 3
+ },
+ {
+  "day": 229,
+  "reward_type": "refresher",
+  "base_amount": 10
+ },
+ {
+  "day": 230,
+  "reward_type": "fertilizer",
+  "base_amount": 40
+ },
+ {
+  "day": 231,
+  "reward_type": "gold",
+  "base_amount": 3
+ },
+ {
+  "day": 232,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 10
+ },
+ {
+  "day": 233,
+  "reward_type": "feed",
+  "base_amount": 40
+ },
+ {
+  "day": 234,
+  "reward_type": "magicDust",
+  "base_amount": 30
+ },
+ {
+  "day": 235,
+  "reward_type": "fuel",
+  "base_amount": 1
+ },
+ {
+  "day": 236,
+  "reward_type": "premiumFeed",
+  "base_amount": 20
+ },
+ {
+  "day": 237,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 238,
+  "reward_type": "gold",
+  "base_amount": 1
+ },
+ {
+  "day": 239,
+  "reward_type": "premiumFertilizer",
+  "base_amount": 20
+ },
+ {
+  "day": 240,
+  "reward_type": "fertilizer",
+  "base_amount": 60
+ },
+ {
+  "day": 241,
+  "reward_type": "premiumFeed",
+  "base_amount": 10
+ },
+ {
+  "day": 242,
+  "reward_type": "magicDust",
+  "base_amount": 30
+ },
+ {
+  "day": 243,
+  "reward_type": "xp",
+  "base_amount": 600
+ },
+ {
+  "day": 244,
+  "reward_type": "feed",
+  "base_amount": 20
+ },
+ {
+  "day": 245,
+  "reward_type": "gold",
+  "base_amount": 2
+ },
+ {
+  "day": 246,
+  "reward_type": "xp",
+  "base_amount": 600
+ },
+ {
+  "day": 247,
+  "reward_type": "xp",
+  "base_amount": 600
+ },
+ {
+  "day": 248,
+  "reward_type": "fertilizer",
+  "base_amount": 40
+ },
+ {
+  "day": 249,
+  "reward_type": "money",
+  "base_amount": 600
+ },
+ {
+  "day": 250,
+  "reward_type": "jobEnergy",
+  "base_amount": 1
+ },
+ {
+  "day": 251,
+  "reward_type": "fertilizer",
+  "base_amount": 40
+ },
+ {
+  "day": 252,
+  "reward_type": "gold",
+  "base_amount": 3
+ }
+]

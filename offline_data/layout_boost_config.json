@@ -1,0 +1,240 @@
+{
+ "rules": [
+  {
+   "id": 0,
+   "boosterType": {
+    "tag": "animal"
+   },
+   "boosterObjectIds": [
+    2017
+   ],
+   "targetType": {
+    "tag": "animal"
+   },
+   "targetObjectIds": [
+    2004,
+    2013,
+    2025
+   ],
+   "radius": 4,
+   "moneyPercent": 20,
+   "xpPercent": 20,
+   "targetCropCategories": []
+  },
+  {
+   "id": 1,
+   "boosterType": {
+    "tag": "animal"
+   },
+   "boosterObjectIds": [
+    2016
+   ],
+   "targetType": {
+    "tag": "animal"
+   },
+   "targetObjectIds": [
+    2000,
+    2012,
+    2014
+   ],
+   "radius": 4,
+   "moneyPercent": 20,
+   "xpPercent": 20,
+   "targetCropCategories": []
+  },
+  {
+   "id": 2,
+   "boosterType": {
+    "tag": "decoration"
+   },
+   "boosterObjectIds": [
+    4001,
+    4025
+   ],
+   "targetType": {
+    "tag": "field"
+   },
+   "targetObjectIds": [],
+   "radius": 6,
+   "moneyPercent": 25,
+   "xpPercent": 25,
+   "targetCropCategories": [
+    2
+   ]
+  },
+  {
+   "id": 3,
+   "boosterType": {
+    "tag": "decoration"
+   },
+   "boosterObjectIds": [
+    4054
+   ],
+   "targetType": {
+    "tag": "field"
+   },
+   "targetObjectIds": [],
+   "radius": 6,
+   "moneyPercent": 10,
+   "xpPercent": 10,
+   "targetCropCategories": []
+  },
+  {
+   "id": 4,
+   "boosterType": {
+    "tag": "decoration"
+   },
+   "boosterObjectIds": [
+    4158
+   ],
+   "targetType": {
+    "tag": "tree"
+   },
+   "targetObjectIds": [],
+   "radius": 4,
+   "moneyPercent": 40,
+   "xpPercent": 40,
+   "targetCropCategories": []
+  },
+  {
+   "id": 5,
+   "boosterType": {
+    "tag": "decoration"
+   },
+   "boosterObjectIds": [
+    4044,
+    4046
+   ],
+   "targetType": {
+    "tag": "field"
+   },
+   "targetObjectIds": [],
+   "radius": 5,
+   "moneyPercent": 25,
+   "xpPercent": 25,
+   "targetCropCategories": [
+    1
+   ]
+  },
+  {
+   "id": 6,
+   "boosterType": {
+    "tag": "decoration"
+   },
+   "boosterObjectIds": [
+    4052
+   ],
+   "targetType": {
+    "tag": "field"
+   },
+   "targetObjectIds": [],
+   "radius": 5,
+   "moneyPercent": 25,
+   "xpPercent": 25,
+   "targetCropCategories": [
+    0
+   ]
+  },
+  {
+   "id": 7,
+   "boosterType": {
+    "tag": "decoration"
+   },
+   "boosterObjectIds": [
+    4002
+   ],
+   "targetType": {
+    "tag": "field"
+   },
+   "targetObjectIds": [],
+   "radius": 4,
+   "moneyPercent": 15,
+   "xpPercent": 15,
+   "targetCropCategories": [
+    2
+   ]
+  }
+ ],
+ "upgrades": [
+  {
+   "id": 0,
+   "ruleId": 4,
+   "level": 1,
+   "radius": 5,
+   "costMoney": 15000.0,
+   "costGold": 0
+  },
+  {
+   "id": 1,
+   "ruleId": 4,
+   "level": 2,
+   "radius": 6,
+   "costMoney": 30000.0,
+   "costGold": 0
+  },
+  {
+   "id": 2,
+   "ruleId": 4,
+   "level": 3,
+   "radius": 7,
+   "costMoney": 60000.0,
+   "costGold": 0
+  }
+ ],
+ "timed_offers": [
+  {
+   "offer_id": 60,
+   "category": "rich_harvest",
+   "tier": 0,
+   "cost_type": "gold",
+   "cost_amount": 3,
+   "item_amount": 60,
+   "required_level": 0
+  },
+  {
+   "offer_id": 61,
+   "category": "rich_harvest",
+   "tier": 1,
+   "cost_type": "gold",
+   "cost_amount": 25,
+   "item_amount": 1440,
+   "required_level": 0
+  },
+  {
+   "offer_id": 62,
+   "category": "rich_harvest",
+   "tier": 2,
+   "cost_type": "gold",
+   "cost_amount": 120,
+   "item_amount": 10080,
+   "required_level": 0
+  },
+  {
+   "offer_id": 70,
+   "category": "wide_reach",
+   "tier": 0,
+   "cost_type": "gold",
+   "cost_amount": 2,
+   "item_amount": 60,
+   "required_level": 0
+  },
+  {
+   "offer_id": 71,
+   "category": "wide_reach",
+   "tier": 1,
+   "cost_type": "gold",
+   "cost_amount": 15,
+   "item_amount": 1440,
+   "required_level": 0
+  },
+  {
+   "offer_id": 72,
+   "category": "wide_reach",
+   "tier": 2,
+   "cost_type": "gold",
+   "cost_amount": 80,
+   "item_amount": 10080,
+   "required_level": 0
+  }
+ ]
+}

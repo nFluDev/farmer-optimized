@@ -100,11 +100,6 @@
                 const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
                 targetUrl = targetUrl.replace(/^wss?:\/\/farmerreborn\.de/, wsProto + '//' + location.host);
               }
-              const lastUser = localStorage.getItem('farmer_last_user');
-              if (lastUser) {
-                const sep = targetUrl.includes('?') ? '&' : '?';
-                targetUrl = targetUrl + sep + 'user=' + encodeURIComponent(lastUser);
-              }
               console.log('🌾 Proxied WebSocket connection to same-origin:', targetUrl);
             }
             if (protocols && protocols !== '') {
@@ -1193,96 +1188,17 @@
   <div class="modal-backdrop" id="wheelRatesModal">
     <div class="parchment-modal" style="max-width: 680px;">
       <div class="parchment-header">
-        <h2>🎡 Çarkıfelek Ödül Dağılımı (%60 Altın & Bilet Boost Aktif)</h2>
+        <h2>🎡 Çarkıfelek Ödül Dağılımı</h2>
         <button class="window-btn" id="closeWheelRatesBtn">✕</button>
       </div>
       <div style="font-size:12px; color:#5c442c; line-height:1.5; margin-bottom:12px;">
-        🌟 <strong>Özel Şans Artırımı:</strong> Altın Çarkında 50 Altın ve Para Çarkında Altın Bilet çıkma oranları <strong>tam %60.0'a çıkarıldı!</strong> Kendi emeğinizle kazandığınız her çevirmede %60 ihtimalle büyük ödülü vurursunuz!
+        🌟 <strong>Altın</strong> ve <strong>Altın Bilet</strong> en yüksek şansa sahiptir; böylece çevirmek kendini amorti eder. Diğer ödüller de çarkta kalır.
+        Para ve XP ödülleri seviyenize göre artar (seviye × 1000, en çok 15.000). Bu oranlar sunucudan canlı okunur.
       </div>
 
       <div style="display:grid; grid-template-columns: 1fr 1fr; gap:14px;">
-        <!-- Altın Çarkı -->
-        <div style="background:rgba(255,255,255,0.7); border:1px solid #c9b183; border-radius:6px; padding:10px;">
-          <h3 style="color:#b8860b; font-size:14px; margin-bottom:8px; border-bottom:1px solid #d4c29d; padding-bottom:4px;">
-            🟡 Altın Çarkı (Gold Wheel)
-          </h3>
-          <table style="width:100%; font-size:11px; border-collapse:collapse;">
-            <tr style="border-bottom:1px solid #e0d0b0; font-weight:bold;">
-              <td style="padding:3px 0;">Ödül</td>
-              <td style="text-align:right;">Eski Şans</td>
-              <td style="text-align:right; color:#2e7d32;">Yeni Şans</td>
-            </tr>
-            <tr style="background:rgba(255, 215, 0, 0.35); font-weight:bold;">
-              <td style="padding:4px 0; color:#b8860b;">💰 50 Altın (Gold)</td>
-              <td style="text-align:right; text-decoration:line-through; color:#888;">%4.76</td>
-              <td style="text-align:right; color:#b8860b; font-size:12px;">🔥 %60.0!</td>
-            </tr>
-            <tr>
-              <td style="padding:3px 0;">🎟️ Altın Bilet</td>
-              <td style="text-align:right;">%19.0</td>
-              <td style="text-align:right; color:#2e7d32;">%8.0</td>
-            </tr>
-            <tr>
-              <td style="padding:3px 0;">⚡ 1000 Enerji</td>
-              <td style="text-align:right;">%14.3</td>
-              <td style="text-align:right;">%6.0</td>
-            </tr>
-            <tr>
-              <td style="padding:3px 0;">🌾 500 Prem. Gübre</td>
-              <td style="text-align:right;">%9.5</td>
-              <td style="text-align:right;">%4.0</td>
-            </tr>
-            <tr>
-              <td style="padding:3px 0;">🌽 500 Prem. Yem</td>
-              <td style="text-align:right;">%9.5</td>
-              <td style="text-align:right;">%4.0</td>
-            </tr>
-            <tr>
-              <td style="padding:3px 0;">🔮 250 Sihirli Toz</td>
-              <td style="text-align:right;">%4.8</td>
-              <td style="text-align:right;">%2.0</td>
-            </tr>
-            <tr>
-              <td style="padding:3px 0;">💰 Seviye Parası</td>
-              <td style="text-align:right;">%19.0</td>
-              <td style="text-align:right;">%8.0</td>
-            </tr>
-          </table>
-        </div>
-
-        <!-- Para Çarkı -->
-        <div style="background:rgba(255,255,255,0.7); border:1px solid #c9b183; border-radius:6px; padding:10px;">
-          <h3 style="color:#2e7d32; font-size:14px; margin-bottom:8px; border-bottom:1px solid #d4c29d; padding-bottom:4px;">
-            🟢 Para Çarkı (Money Wheel)
-          </h3>
-          <table style="width:100%; font-size:11px; border-collapse:collapse;">
-            <tr style="border-bottom:1px solid #e0d0b0; font-weight:bold;">
-              <td style="padding:3px 0;">Ödül</td>
-              <td style="text-align:right;">Eski Şans</td>
-              <td style="text-align:right; color:#2e7d32;">Yeni Şans</td>
-            </tr>
-            <tr style="background:rgba(255, 215, 0, 0.35); font-weight:bold;">
-              <td style="padding:4px 0; color:#b8860b;">🎟️ Altın Bilet</td>
-              <td style="text-align:right; text-decoration:line-through; color:#888;">%3.8</td>
-              <td style="text-align:right; color:#b8860b; font-size:12px;">🔥 %60.0!</td>
-            </tr>
-            <tr>
-              <td style="padding:3px 0;">🎟️ Para Bileti</td>
-              <td style="text-align:right;">%7.7</td>
-              <td style="text-align:right; color:#2e7d32;">%4.0</td>
-            </tr>
-            <tr>
-              <td style="padding:3px 0;">⚡ 250 Enerji</td>
-              <td style="text-align:right;">%11.5</td>
-              <td style="text-align:right;">%6.0</td>
-            </tr>
-            <tr>
-              <td style="padding:3px 0;">🌾 Özel Tohum 1010-14</td>
-              <td style="text-align:right;">%57.5</td>
-              <td style="text-align:right;">%24.0</td>
-            </tr>
-          </table>
-        </div>
+        <div id="wheelOddsGold" style="background:rgba(255,255,255,0.7); border:1px solid #c9b183; border-radius:6px; padding:10px;"></div>
+        <div id="wheelOddsMoney" style="background:rgba(255,255,255,0.7); border:1px solid #c9b183; border-radius:6px; padding:10px;"></div>
       </div>
 
       <div style="margin-top:14px; text-align:right;">
@@ -2462,9 +2378,38 @@
     const btnBackupFarm = document.getElementById('btnBackupFarm');
     const offlineStatusText = document.getElementById('offlineStatusText');
 
+    async function loadWheelOdds() {
+      try {
+        const res = await fetch('/game/api/wheel/odds');
+        const odds = await res.json();
+        const fill = (id, title, list) => {
+          const box = document.getElementById(id);
+          if (!box) return;
+          box.textContent = '';
+          const h = document.createElement('h3');
+          h.style.cssText = 'font-size:14px; margin-bottom:8px; border-bottom:1px solid #d4c29d; padding-bottom:4px;';
+          h.textContent = title;
+          box.appendChild(h);
+          const table = document.createElement('table');
+          table.style.cssText = 'width:100%; font-size:11px; border-collapse:collapse;';
+          list.forEach((row, i) => {
+            const tr = document.createElement('tr');
+            if (row.type === 'gold' || row.type === 'spinTickets') tr.style.cssText = 'background:rgba(255,215,0,0.35); font-weight:bold;';
+            const a = document.createElement('td'); a.style.padding = '3px 0'; a.textContent = row.reward;
+            const b = document.createElement('td'); b.style.textAlign = 'right'; b.textContent = '%' + row.percent.toFixed(1);
+            tr.appendChild(a); tr.appendChild(b); table.appendChild(tr);
+          });
+          box.appendChild(table);
+        };
+        fill('wheelOddsGold', '🟡 Altın Çarkı', odds.gold || []);
+        fill('wheelOddsMoney', '🟢 Para Çarkı', odds.money || []);
+      } catch (e) { /* the dialog just stays empty */ }
+    }
+
     function toggleWheelRatesModal() {
       if (!wheelRatesModal) return;
       wheelRatesModal.classList.toggle('active');
+      if (wheelRatesModal.classList.contains('active')) loadWheelOdds();
     }
 
     if (btnWheelRates) btnWheelRates.addEventListener('click', toggleWheelRatesModal);

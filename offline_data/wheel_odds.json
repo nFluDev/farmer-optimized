@@ -1,0 +1,5 @@
+{
+  "_comment": "Relative drop weights per wheel slot (slot numbers match gold_wheel_reward / money_wheel_reward in the world template; the AMOUNTS always come from that table so the wheel pays what it displays). Gold wheel: gold (slot 7) and gold ticket (slot 2) each have a 25% chance so spinning pays for itself; the other prizes keep the official proportions. Money wheel: the gold ticket (slot 7) is 50%, the rest keep the official proportions.",
+  "gold": {"0": 20, "1": 10, "2": 40, "3": 5, "4": 15, "5": 10, "6": 20, "7": 40},
+  "money": {"0": 15, "1": 15, "2": 15, "3": 10, "4": 15, "5": 15, "6": 15, "7": 100}
+}
