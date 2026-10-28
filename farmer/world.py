@@ -299,6 +299,7 @@ class World:
         self.lock = threading.RLock()
         self.sessions = {}                    # lower-case username -> Session
         self.users = None                     # lower-case username -> account record
+        self._unknown_names = {}              # lower-case username -> monotonic time of the last storage lookup that found nothing
         stored = db_manager.db_load_world('friends', {})
         self.friend_links = stored.get('links', []) if isinstance(stored, dict) else []
         self.next_link_id = max([l['id'] for l in self.friend_links] + [0]) + 1
@@ -346,7 +347,24 @@ class World:
         return max(used + [saves.FIRST_PLAYER_ID - 1]) + 1
 
     def account(self, username):
-        return self.users.get(username.lower()) if self.users is not None else None
+        """The account record. One that is missing from memory (storage was unreachable at startup, or the account was created
+        elsewhere) is looked up in storage, at most every 30 s per name, so a login or registration never acts on a stale list."""
+        if self.users is None:
+            return None
+        key = username.lower()
+        rec = self.users.get(key)
+        if rec is None and time.monotonic() - self._unknown_names.get(key, -60) > 30:
+            stored = db_manager.db_load_user(username)
+            with self.lock:
+                if stored is None:
+                    self._unknown_names[key] = time.monotonic()
+                else:
+                    self._unknown_names.pop(key, None)
+                    rec = self.users.setdefault(key, stored)
+                    if not rec.get('player_id'):
+                        rec['player_id'] = self._allocate_player_id()
+                        db_manager.db_save_user(rec)
+        return rec
 
     def create_account(self, username, password):
         """Create account + starter farm. Raises Reject with a user-facing message."""
@@ -354,11 +372,13 @@ class World:
         if err:
             raise Reject(err)
         with self.lock:
-            if username.lower() in self.users:
+            self._unknown_names.pop(username.lower(), None)
+            if username.lower() in self.users or db_manager.db_load_user(username) is not None:
                 raise Reject("Bu kullanıcı adı zaten alınmış!")
             rec = {"username": username, "password": auth.hash_password(password), "identity": auth.new_identity_hex(),
                    "player_id": self._allocate_player_id(), "createdAt": time.strftime("%Y-%m-%d %H:%M:%S")}
-            db_manager.db_save_user(rec)
+            if not db_manager.db_create_user(rec):          # never overwrites an account that storage already holds
+                raise Reject("Bu kullanıcı adı zaten alınmış!")
             self.users[username.lower()] = rec
             sess = self.session(username)
             self.flush(None)

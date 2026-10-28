@@ -148,20 +148,19 @@ def load_user_save(username, identity_hex, player_id):
         data_["farm_size"] = max(32, wanted, size)
         changed = True
 
-    for t in data_["farm_tiles"]:          # object type follows the object id range
-        oid = t.get("object_id", 1)
-        if oid >= 3000 and t.get("object_type") != 4:
-            t.update(object_type=4, field_state=0, crop_id=0)
-            changed = True
-        elif 2000 <= oid < 3000 and t.get("object_type") != 2:
-            t["object_type"] = 2
-            changed = True
-        elif 1000 <= oid < 2000 and t.get("object_type") != 1:
-            t["object_type"] = 1
-            changed = True
+    for t in data_["farm_tiles"]:          # object type follows the object id range (trees, animals, buildings, decorations, machines)
+        kind = data.kind_of_object(t.get("object_id", 1))
+        if kind in (None, data.KIND_FIELD) or t.get("object_type") == kind:
+            continue
+        t["object_type"] = kind
+        if kind >= data.KIND_BUILDING:
+            t.update(field_state=0, crop_id=0)
+        changed = True
     if ensure_tile_finish_times(data_["farm_tiles"]):
         changed = True
     if renumber_ids(data_):
+        changed = True
+    if repair_warehouse(data_):
         changed = True
     if 'starter_goal' not in data_:          # accounts older than the starter goals are not "new players"
         data.starter_enter(data_, None, int(time.time() * 1000))
@@ -169,6 +168,51 @@ def load_user_save(username, identity_hex, player_id):
     if changed:
         save_user_save(data_)
     return data_
+
+
+def _free_anchor(save, object_id):
+    """First anchor cell where the object's hitbox fits inside the farm without touching any other tile (upstream hitbox rules)."""
+    fr, fc = data.object_footprint(object_id)
+    size = save.get("farm_size", 32)
+    solid = set()
+    for t in save.get("farm_tiles", []):
+        r0, r1, c0, c1 = data.tile_bounds(t)
+        solid.update((r, c) for r in range(max(0, r0), r1 + 1) for c in range(max(0, c0), c1 + 1))
+    for row in range(fr // 2, size - fr + fr // 2 + 1):
+        for col in range(fc // 2, size - fc + fc // 2 + 1):
+            r0, c0 = row - fr // 2, col - fc // 2
+            if not any((r, c) in solid for r in range(r0, r0 + fr) for c in range(c0, c0 + fc)):
+                return row, col
+    return None
+
+
+def repair_warehouse(save):
+    """Warehouse items carry the right category, and machines (which cannot be stored) go back onto the farm.
+    Older loads mislabelled machines as decorations, which let players store them and left them unplaceable."""
+    changed = False
+    for item in list(save.get("warehouse_items", [])):
+        kind = data.kind_of_object(item.get("object_id", 0))
+        if kind is None or kind == data.KIND_FIELD:
+            continue
+        if item.get("object_type") != kind:
+            item["object_type"] = kind
+            changed = True
+        if kind != data.KIND_MACHINE:
+            continue
+        spot = _free_anchor(save, item["object_id"])
+        if spot is None:
+            continue
+        cfg = data.object_config(item["object_id"]) or {}
+        top = max([t["id"] for t in save["farm_tiles"]] + [save.get("last_tile_id", 0), save["player_id"] * ID_BLOCK]) + 1
+        save["last_tile_id"] = top
+        save["farm_tiles"].append({"id": top, "r": spot[0], "c": spot[1], "crop_id": 0, "field_state": 0, "object_id": item["object_id"],
+                                   "object_type": data.KIND_MACHINE, "rotation": 0, "size_row": cfg.get("size_row", 1),
+                                   "size_col": cfg.get("size_col", 1), "finish_time": 0, "fertilizer_state": 0,
+                                   "has_magic_dust": False, "expansion_level": 0})
+        save["warehouse_items"].remove(item)
+        sys.stdout.write(f"🔧 [ONARIM] {save.get('username')}: depodaki makine {item['object_id']} çiftliğe geri konuldu {spot}\n")
+        changed = True
+    return changed
 
 
 def save_user_save(save):

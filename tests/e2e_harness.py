@@ -36,6 +36,8 @@ with contextlib.redirect_stdout(io.StringIO()):
 USERS, FARMS, DOCS = {}, {}, {}
 db_manager.db_load_users = lambda: copy.deepcopy(USERS)
 db_manager.db_save_user = lambda rec: USERS.__setitem__(rec['username'].lower(), copy.deepcopy(rec)) or True
+db_manager.db_load_user = lambda u: copy.deepcopy(USERS.get(u.strip().lower()))
+db_manager.db_create_user = lambda rec: False if rec['username'].lower() in USERS else (USERS.__setitem__(rec['username'].lower(), copy.deepcopy(rec)) or True)
 db_manager.db_load_farm = lambda u: copy.deepcopy(FARMS.get(u.strip().lower()))
 db_manager.db_save_farm = lambda u, d: FARMS.__setitem__(u.strip().lower(), json.loads(json.dumps(d))) or True
 db_manager.db_load_world = lambda k, default=None: copy.deepcopy(DOCS.get(k, default))

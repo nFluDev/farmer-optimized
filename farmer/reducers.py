@@ -6,6 +6,7 @@ client after the reducer returns (see world.World.flush).
 """
 import copy
 import math
+import os
 import random
 import re
 import struct
@@ -59,9 +60,14 @@ def snake(name):
     return re.sub(r'(?<!^)(?=[A-Z])', '_', name).lower()
 
 
+DEBUG_REDUCERS = os.environ.get("REDUCER_DEBUG") == "1"       # logs every call the client sends, to see what it really asks for
+
+
 def dispatch(world, conn, req_id, name, args, log):
     """Run one reducer call under the world lock and answer the caller (always exactly once)."""
     with world.lock:
+        if DEBUG_REDUCERS:
+            log(f"🔍 [{name}] argümanlar: {bytes(args).hex()}")
         entry = REDUCERS.get(name) or REDUCERS.get(snake(name))
         c = Ctx(world, conn, log)
         if entry is None:

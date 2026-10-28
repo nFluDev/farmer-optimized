@@ -184,6 +184,7 @@ Dünya durumu bellekte ve süreç başına tek. Dokploy'da **tam olarak 1 replik
 
 [db_manager.py:170-190](db_manager.py#L170-L190): ilk açılışta `users` ve `player_saves` **TRUNCATE** edilir, Redis boşaltılır; hemen ardından `migrate_json_to_postgres(conn)` çalışır ve yerel JSON aynalarını (`offline_data/users.json` vb.) içeri alır. Sıfırlama istenirse, yerel JSON aynaları duruyorsa **eski hesaplar geri dönebilir**. Adın `v8`'e çıkarılması üretim verisini siler (CLAUDE.md'de uyarı var).
 **Öneri:** Sıfırlamayı otomatik göç yerine açık bir komuta çevirin (`tools/admin.py reset --yes`), sıfırlarken JSON aynalarını da temizleyin, `init_db()`'yi import anında değil açık bir başlangıç adımında çalıştırın.
+**Güncelleme (2026-10-28):** Bu yaşandı: deploy'da tablolar silindi, JSON aynaları kayıtları geri getirdi ama hesapları getirmedi (kullanıcılar yok, çiftlikler duruyor; aynı isimle kayıt olunca çiftlik geri geldi). Otomatik silme koddan kaldırıldı, JSON aynası içe aktarma artık hiçbir satırın üzerine yazmıyor, hesap kaydı mevcut bir hesabın üzerine yazamıyor, bellekte olmayan hesap depodan aranıyor. Sıfırlama artık yalnızca elle yapılır (CLAUDE.md).
 
 ---
 

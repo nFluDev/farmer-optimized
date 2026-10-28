@@ -160,20 +160,8 @@ def init_db():
                 except Exception:
                     pass
 
-                # One-time production database reset (Wipe test users and saves)
-                cur.execute("""
-                    CREATE TABLE IF NOT EXISTS system_migrations (
-                        migration_name VARCHAR(64) PRIMARY KEY,
-                        executed_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-                    );
-                """)
-                cur.execute("SELECT 1 FROM system_migrations WHERE migration_name = 'prod_release_clean_v7';")
-                if not cur.fetchone():
-                    sys.stdout.write("🧹 [Production Reset] Eski test kullanıcıları ve kayıtları temizleniyor...\n")
-                    cur.execute("TRUNCATE TABLE users, player_saves;")
-                    cur.execute("INSERT INTO system_migrations (migration_name) VALUES ('prod_release_clean_v7') ON CONFLICT DO NOTHING;")
-                    conn.commit()
-                    sys.stdout.write("✨ [Production Reset] PostgreSQL kullanıcı ve kayıt tabloları sıfırlandı!\n")
+                # Accounts and saves are never wiped automatically: a deploy must not touch them.
+                # (A deliberate reset is done by hand: empty the users and player_saves tables, flush Redis, delete offline_data/saves and users.json.)
             sys.stdout.write("✅ [PostgreSQL] Bağlantı başarılı ve tablolar hazır!\n")
             migrate_json_to_postgres(conn)
         except Exception as e:
@@ -185,13 +173,6 @@ def init_db():
     r = get_redis_connection()
     if r:
         sys.stdout.write("⚡ [Redis] Bağlantı başarılı! Hızlı oturum ve veri önbelleği aktif.\n")
-        try:
-            if not r.get("farmer:system:prod_release_clean_v7"):
-                r.flushdb()
-                r.set("farmer:system:prod_release_clean_v7", "done")
-                sys.stdout.write("🧹 [Production Reset] Redis önbelleği ve eski oturumlar temizlendi!\n")
-        except Exception as re:
-            sys.stdout.write(f"⚠️ [Redis Flush Error] {re}\n")
     else:
         sys.stdout.write("📁 [Redis] Ulaşılamadı. Bellek içi oturum depolaması aktif.\n")
 
@@ -208,7 +189,7 @@ def sanitize_null_bytes(obj):
 
 
 def migrate_json_to_postgres(conn):
-    """Migrate local offline_data JSON files to PostgreSQL if tables are empty."""
+    """Copy local offline_data JSON files into PostgreSQL where PostgreSQL has no row yet (never overwrites what it holds)."""
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT COUNT(*) FROM users;")
@@ -224,11 +205,7 @@ def migrate_json_to_postgres(conn):
                     cur.execute("""
                         INSERT INTO users (username, password, password_hash, identity, data)
                         VALUES (%s, %s, %s, %s, %s)
-                        ON CONFLICT (username) DO UPDATE SET
-                            password = EXCLUDED.password,
-                            password_hash = EXCLUDED.password_hash,
-                            identity = EXCLUDED.identity,
-                            data = EXCLUDED.data;
+                        ON CONFLICT (username) DO NOTHING;
                     """, (uname, pwd, pwd, ident, Json(u)))
 
             # Migrate saves from offline_data/savegame_*.json and offline_data/saves/*.json
@@ -253,7 +230,7 @@ def migrate_json_to_postgres(conn):
                     cur.execute("""
                         INSERT INTO player_saves (username, identity, data, updated_at)
                         VALUES (%s, %s, %s, NOW())
-                        ON CONFLICT (username) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW();
+                        ON CONFLICT (username) DO NOTHING;
                     """, (uname, ident, Json(sdata)))
                 except Exception as se:
                     sys.stdout.write(f"⚠️ Save migration error {uname}: {se}\n")
@@ -264,6 +241,59 @@ def migrate_json_to_postgres(conn):
 # ==============================================================================
 # USER OPERATIONS (PostgreSQL + Redis + JSON Redundancy)
 # ==============================================================================
+
+def _user_from_row(row):
+    """users table row (username, password, identity, data, created_at) -> account record."""
+    extra = row[3] if isinstance(row[3], dict) else {}
+    rec = {"username": row[0], "password": row[1], "identity": row[2], "createdAt": str(row[4])}
+    if extra:
+        rec.update(extra)
+    rec["username"], rec["password"], rec["identity"] = row[0], row[1], row[2]
+    return rec
+
+
+def db_load_user(username):
+    """One account straight from storage: PostgreSQL (authoritative when reachable), else the JSON mirror. None if it does not exist."""
+    key = (username or "").strip().lower()
+    if not key:
+        return None
+    conn = get_pg_connection()
+    if conn:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT username, password, identity, data, created_at FROM users WHERE LOWER(username) = %s;", (key,))
+                row = cur.fetchone()
+            return _user_from_row(row) if row else None
+        except Exception as e:
+            sys.stdout.write(f"⚠️ [PostgreSQL Load User Error] {e}\n")
+    try:
+        with open(USERS_FILE, "r", encoding="utf-8") as f:
+            return json.load(f).get(key)
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def db_create_user(user_record):
+    """Store a brand-new account. False when the name already exists in storage (an existing account is never overwritten)."""
+    username = user_record.get("username", "").strip()
+    if not username or db_load_user(username) is not None:
+        return False
+    conn = get_pg_connection()
+    if conn:
+        try:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    INSERT INTO users (username, password, password_hash, identity, data)
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON CONFLICT (username) DO NOTHING;
+                """, (username, user_record.get("password", ""), user_record.get("password", ""),
+                      user_record.get("identity") or ("0xc200" + secrets.token_hex(30)), Json(user_record)))
+                if cur.rowcount != 1:
+                    return False
+        except Exception as e:
+            sys.stdout.write(f"⚠️ [PostgreSQL Create User Error] {e}\n")
+    return db_save_user(user_record)
+
 
 def db_load_users():
     """Load all users from PostgreSQL, Redis, or fallback to JSON."""

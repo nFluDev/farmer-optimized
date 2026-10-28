@@ -237,6 +237,22 @@ check("F12 selling pays the configured sell price", alice.wallet()[0] == m0 + de
 alice.call("rotate_object", struct.pack("<HH", 6, 6))
 synced("F13 after object edits", alice)
 
+# rotation when placing something bought, when moving it and in edit mode (complete_rebuild)
+tile_at = lambda r_, c_: next((t for t in alice.sess.save["farm_tiles"] if (t["r"], t["c"]) == (r_, c_)), None)
+shown_rotation = lambda t: next(row_[8 + 32 + 2 + 2 + 2 + 1] for row_ in alice.cache.rows('farm_tile') if struct.unpack_from("<Q", row_, 0)[0] == t["id"])
+alice.call("buy_object", struct.pack("<HHHB", 3, 20, 4001, 1))
+check("F13a something bought rotated is placed rotated (saved and shown on the client)", tile_at(3, 20)["rotation"] == 1 and shown_rotation(tile_at(3, 20)) == 1)
+alice.call("buy_object", struct.pack("<HHHB", 3, 22, 4001, 3))
+check("F13b the rotation byte is reduced to the two states upstream knows", tile_at(3, 22)["rotation"] == 1)
+alice.call("move_and_rotate_object", struct.pack("<HHHHB", 3, 20, 3, 24, 0))
+check("F13c moving with a rotation applies both", tile_at(3, 24) is not None and tile_at(3, 24)["rotation"] == 0 and tile_at(3, 20) is None and shown_rotation(tile_at(3, 24)) == 0)
+arrays_ = [[3], [24], [3], [26], [1]]
+alice.call("complete_rebuild", b"".join(struct.pack("<I", len(a_)) + b"".join(struct.pack("<I", v_) for v_ in a_) for a_ in arrays_))
+check("F13d edit mode (complete_rebuild) moves and rotates", tile_at(3, 26) is not None and tile_at(3, 26)["rotation"] == 1 and shown_rotation(tile_at(3, 26)) == 1)
+synced("F13e after rotation edits", alice)
+alice.call("sell_object", struct.pack("<HH", 3, 26))
+alice.call("sell_object", struct.pack("<HH", 3, 22))
+
 offer = data.SHOP_OFFERS[('fertilizer', 0)]
 poke(alice, lambda s: s.update(fertilizer=0))
 m0 = alice.wallet()[0]
@@ -867,6 +883,33 @@ synced("H8 after concurrent load", carol, carol2)
 check("H9 both devices see the same wallet and resources", carol.wallet() == carol2.wallet() and carol.resources() == carol2.resources())
 carol.close(); carol2.close()
 
+# a save damaged by the old loader: machines and a building labelled as decorations, a tractor stored in the warehouse
+rep_ident, rep_pid = auth.new_identity_hex(), 1_000_900
+broken = saves.starter_save("repairme", rep_ident, rep_pid)
+lo_ = rep_pid * saves.ID_BLOCK
+for i_, (oid_, r_, c_) in enumerate([(5001, 28, 5), (3300, 28, 26), (4001, 4, 28)]):
+    broken["farm_tiles"].append({"id": lo_ + 100 + i_, "r": r_, "c": c_, "crop_id": 0, "field_state": 0, "object_id": oid_, "object_type": 4,
+                                 "rotation": 0, "size_row": 1, "size_col": 1, "finish_time": 0, "fertilizer_state": 0,
+                                 "has_magic_dust": False, "expansion_level": 0})
+broken["warehouse_items"] = [{"id": 1, "object_id": 5000, "object_type": 4, "name": "tractor"}, {"id": 2, "object_id": 4001, "object_type": 3, "name": "deco"}]
+FARMS["repairme"] = json.loads(json.dumps(broken))
+fixed = saves.load_user_save("repairme", rep_ident, rep_pid)
+kinds_ = {x["object_id"]: x["object_type"] for x in fixed["farm_tiles"]}
+check("H0a the loader gives machines, buildings and decorations back their real type",
+      kinds_[5001] == data.KIND_MACHINE and kinds_[3300] == data.KIND_BUILDING and kinds_[4001] == data.KIND_DECORATION)
+tractor_ = next((x for x in fixed["farm_tiles"] if x["object_id"] == 5000), None)
+others_ = [x for x in fixed["farm_tiles"] if x is not tractor_]
+cells_ = lambda x: {(r_, c_) for r_ in range(data.tile_bounds(x)[0], data.tile_bounds(x)[1] + 1) for c_ in range(data.tile_bounds(x)[2], data.tile_bounds(x)[3] + 1)}
+check("H0b a machine stored in the warehouse goes back onto the farm on free ground, inside the farm",
+      tractor_ is not None and tractor_["object_type"] == data.KIND_MACHINE and tractor_["id"] // saves.ID_BLOCK == rep_pid and
+      all(0 <= r_ < fixed["farm_size"] and 0 <= c_ < fixed["farm_size"] for r_, c_ in cells_(tractor_)) and
+      not any(cells_(tractor_) & cells_(x) for x in others_) and len({x["id"] for x in fixed["farm_tiles"]}) == len(fixed["farm_tiles"]))
+check("H0c other warehouse items stay stored with the right category",
+      [(i_["object_id"], i_["object_type"]) for i_ in fixed["warehouse_items"]] == [(4001, data.KIND_DECORATION)])
+check("H0d the repaired save is stored and loading it again changes nothing",
+      FARMS["repairme"]["farm_tiles"] == fixed["farm_tiles"] and saves.load_user_save("repairme", rep_ident, rep_pid) == fixed)
+del FARMS["repairme"]
+
 # restart: drop the in-memory world and rebuild it from storage
 time.sleep(0.4)
 saved_level = FARMS["alice"]["level"]
@@ -875,11 +918,35 @@ W2 = worldmod.get_world()
 check("H10 after a restart accounts, saves, friends and chat history are all back",
       W2.account("alice") and W2.session("Alice").save["level"] == saved_level and len(W2.friend_links) == 1 and
       any(m["text"] == "herkese selam" for m in W2.chat) and len(W2.whispers) == 1)
+alice_tiles = W2.session("Alice").save["farm_tiles"]
+check("H10b a restart keeps buildings and machines what they are (the loader once relabelled everything above id 3000 as a decoration)",
+      any(x["object_type"] == data.KIND_MACHINE for x in alice_tiles) and
+      all(data.kind_of_object(x["object_id"]) in (None, x["object_type"]) for x in alice_tiles) and
+      all(data.kind_of_object(x["object_id"]) in (None, x["object_type"]) for x in FARMS["alice"]["farm_tiles"]))
 revived = Client(PORT, "AnneCigim")
 check("H11 and the friend link and chat are visible to a player logging in afterwards", len(revived.friend_links()) == 1 and ("Alice", 1, "herkese selam") in revived.chat())
 check("H12 logging in again with the old password still works", login(PORT, "Alice", "secret1")[0] == 200)
 synced("H13 after restart", revived)
 revived.close()
+
+# accounts survive: nothing wipes them on start, and storage is the truth when memory has lost one
+import inspect                                                                         # noqa: E402
+import db_manager                                                                      # noqa: E402
+init_src, migrate_src = inspect.getsource(db_manager.init_db), inspect.getsource(db_manager.migrate_json_to_postgres)
+check("H14 starting the server never wipes accounts or saves, and importing the JSON mirrors never overwrites a stored row",
+      "TRUNCATE" not in init_src and "flushdb" not in init_src and "DELETE" not in init_src and "DO UPDATE" not in migrate_src)
+W3 = worldmod.get_world()
+auth._failures.clear()
+st, _ = register(PORT, "Zeynep", "zpass123")
+check("H15 a new account is stored", st == 200 and "zeynep" in USERS)
+ident_before, hash_before = USERS["zeynep"]["identity"], USERS["zeynep"]["password"]
+W3.users.pop("zeynep"); W3.sessions.pop("zeynep", None)                                # memory forgot the account (storage unreachable at start)
+check("H16 an account missing from memory logs in from storage", login(PORT, "Zeynep", "zpass123")[0] == 200 and "zeynep" in W3.users)
+W3.users.pop("zeynep"); W3.sessions.pop("zeynep", None); W3._unknown_names.clear()
+st, _ = register(PORT, "zeynep", "someone-else")
+check("H17 registering the name of a stored account is refused and changes nothing",
+      st >= 400 and USERS["zeynep"]["identity"] == ident_before and USERS["zeynep"]["password"] == hash_before and
+      login(PORT, "Zeynep", "zpass123")[0] == 200 and login(PORT, "Zeynep", "someone-else")[0] == 401)
 
 bad = [n for n, ok in results if not ok]
 print(f"\n{len(results) - len(bad)}/{len(results)} passed")
