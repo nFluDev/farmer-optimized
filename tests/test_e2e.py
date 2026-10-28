@@ -39,7 +39,7 @@ def poke(client, fn):
 
 # =============================================================== 0. every reducer the real client can send is accounted for
 fx = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'client_reducers.json')))
-from farmer import reducers as reducers_mod                                     # noqa: E402
+from farmer import reducers as reducers_mod, saves                                     # noqa: E402
 missing = [n for n in fx["client_reducers"] if n not in reducers_mod.REDUCERS and n not in fx["not_implemented"]]
 check("Z1 every reducer name the real client sends is implemented (or skipped on purpose)", not missing, str(missing))
 check("Z2 the queue reducers are registered under their wire names", all(n in reducers_mod.REDUCERS for n in ("queue_farm_action_v_2", "queue_machine_work_v_2")))
@@ -268,6 +268,49 @@ for _ in range(2):                       # what the real client does: drop the f
     alice.subscribe(3, alice.fmt('q3'))
     synced("F21 expand + marketplace round trip", alice)
 check("F22 every farm tile is in the right place after the round trips", alice.tiles() == {t["id"]: (t["r"], t["c"]) for t in alice.sess.save["farm_tiles"]})
+
+# the whole expansion ladder (the client offers every step of expansion_config up to 24x24, not just the first few)
+check("F23 the server knows every expansion the client shows", len(data.EXPANSIONS_CONFIG) == 16 and
+      sorted(e["farm_size"] for e in data.EXPANSIONS_CONFIG) == [s_ for s_ in range(10, 25, 2) for _ in (0, 1)])
+poke(alice, lambda s: s.update(gold=1000, money=10_000_000, level=1))
+gold0, size0 = alice.sess.save["gold"], alice.sess.save["farm_size"]
+alice.call("expand_farm", bytes([size0 + 8, 1]))
+check("F24 an expansion above your level is refused and costs nothing", alice.sess.save["farm_size"] == size0 and alice.sess.save["gold"] == gold0)
+poke(alice, lambda s: s.update(level=100))
+for step, target in enumerate(range(size0 + 8, 97, 8)):
+    use_gold = step % 2 == 0                       # alternate the gold and the money variant of each size
+    cfg = next(e for e in data.EXPANSIONS_CONFIG if e["farm_size"] == target // 4 and (e["cost_gold"] > 0) == use_gold)
+    m0, g0, x0 = alice.sess.save["money"], alice.sess.save["gold"], alice.sess.save["xp"]
+    alice.call("expand_farm", bytes([target, int(use_gold)]))
+    check(f"F25 expansion to {target // 4}x{target // 4} ({'gold' if use_gold else 'money'}) is applied and charged as in the table",
+          alice.sess.save["farm_size"] == target and m0 - alice.sess.save["money"] == cfg["cost_money"] and
+          g0 - alice.sess.save["gold"] == cfg["cost_gold"] and alice.sess.save["xp"] - x0 == cfg["xp"] and
+          alice.players()["Alice"]["farm_size"] == target, f"{alice.sess.save['farm_size']} vs {target}")
+alice.call("expand_farm", bytes([104, 1]))
+check("F26 the largest farm (24x24) cannot be expanded further", alice.sess.save["farm_size"] == 96)
+for _ in range(2):
+    alice.unsubscribe(3)
+    alice.call("join_marketplace")
+    alice.subscribe(4, alice.fmt('marketplace'))
+    alice.unsubscribe(4)
+    alice.call("leave_marketplace")
+    alice.subscribe(3, alice.fmt('q3'))
+    synced("F27 largest farm survives the marketplace round trip", alice)
+check("F28 the farm size and every tile position are stored and shown after the round trips",
+      FARMS["alice"]["farm_size"] == 96 and alice.players()["Alice"]["farm_size"] == 96 and
+      alice.tiles() == {t["id"]: (t["r"], t["c"]) for t in alice.sess.save["farm_tiles"]})
+base_id = alice.sess.save["player_id"] * saves.ID_BLOCK
+poke(alice, lambda s: s.update(last_tile_id=base_id + saves.ID_BLOCK - 1))
+free_cell = next((r_, c_) for r_ in range(0, 30) for c_ in range(0, 30)
+                 if not any(t["r"] == r_ and t["c"] == c_ for t in alice.sess.save["farm_tiles"]))
+poke(alice, lambda s: s.update(money=10_000_000))
+alice.call("buy_object", struct.pack("<HHHB", free_cell[0], free_cell[1], 4001, 0))
+new_tile = next((t for t in alice.sess.save["farm_tiles"] if (t["r"], t["c"]) == free_cell), None)
+ids = [t["id"] for t in alice.sess.save["farm_tiles"]]
+check("F29 tile ids stay inside the player's block and unique even when the counter hits the end of it",
+      new_tile is not None and base_id < new_tile["id"] < base_id + saves.ID_BLOCK and len(ids) == len(set(ids)))
+synced("F30 after the id wrap", alice)
+alice.call("sell_object", struct.pack("<HH", free_cell[0], free_cell[1]))          # leave the farm as the later scenarios expect it
 alice.close()
 
 # =============================================================== G. two players: marketplace, chat, friends, visits, devices
@@ -641,6 +684,8 @@ check("J9 finishing a cycle pays crates to the village project (10 crates x care
 # a farmhand takes over a tile that nobody tends
 with W.lock:
     V.tiles[2].update(stage_started_ms=0, hands=0, farmhand=0)
+    for npc_ in V.npcs.values():                 # NPCs wander on the wall clock: make sure the farmhand is free right now
+        npc_.update(activity=0, tile_id=65535)
     V.last_tick = 0
 W.tick()
 check("J10 an idle tile gets a farmhand NPC while players are around", V.tiles[2]["farmhand"] in (1, 2) and V.tiles[2]["stage_started_ms"] == 0)

@@ -44,16 +44,6 @@ try:
 except (OSError, ValueError, IndexError):
     pass
 
-EXPANSIONS_CONFIG = [
-    {"expansion_id": 0, "cost_money": 0, "cost_gold": 3, "farm_size": 10, "xp": 100, "required_level": 1},
-    {"expansion_id": 1, "cost_money": 5000, "cost_gold": 0, "farm_size": 10, "xp": 300, "required_level": 3},
-    {"expansion_id": 2, "cost_money": 0, "cost_gold": 9, "farm_size": 12, "xp": 900, "required_level": 3},
-    {"expansion_id": 3, "cost_money": 12500, "cost_gold": 0, "farm_size": 12, "xp": 1200, "required_level": 8},
-    {"expansion_id": 4, "cost_money": 0, "cost_gold": 21, "farm_size": 14, "xp": 1800, "required_level": 5},
-    {"expansion_id": 5, "cost_money": 25000, "cost_gold": 0, "farm_size": 14, "xp": 2100, "required_level": 13},
-    {"expansion_id": 6, "cost_money": 0, "cost_gold": 33, "farm_size": 16, "xp": 2700, "required_level": 8},
-]
-
 OFFICIAL_STARTING_TILES = [
     {"id": 1000001, "r": 10, "c": 10, "crop_id": 0, "field_state": 1, "object_id": 1, "object_type": 0, "finish_offset_min": 0, "size_row": 1, "size_col": 1},
     {"id": 1000002, "r": 14, "c": 10, "crop_id": 0, "field_state": 1, "object_id": 1, "object_type": 0, "finish_offset_min": 0, "size_row": 1, "size_col": 1},
@@ -462,6 +452,22 @@ def _parse_shop():
 
 
 SHOP_OFFERS = _parse_shop()
+
+
+# ---------------------------------------------------------------- farm expansions (the table the client's expand dialog reads)
+
+
+def _parse_expansions():
+    """expansion_config rows: id u16, costMoney i32, costGold i32, farmSize u16, xp i32, requiredLevel u16."""
+    out = []
+    for r in _table('expansion_config'):
+        expansion_id, cost_money, cost_gold, farm_size, xp, required_level = struct.unpack_from('<HiiHiH', r, 0)
+        out.append({"expansion_id": expansion_id, "cost_money": cost_money, "cost_gold": cost_gold, "farm_size": farm_size,
+                    "xp": xp, "required_level": required_level})
+    return sorted(out, key=lambda e: e["expansion_id"])
+
+
+EXPANSIONS_CONFIG = _parse_expansions()
 
 
 def _parse_backgrounds():

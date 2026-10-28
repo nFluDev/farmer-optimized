@@ -151,9 +151,14 @@ def exact_tile(c, row, col):
 
 
 def new_tile_id(c):
-    top = max([t.get('id', 1_000_000) for t in tiles(c)] + [c.save.get('last_tile_id', 1_000_000)])
-    c.save['last_tile_id'] = top + 1
-    return top + 1
+    top = max([t.get('id', 1_000_000) for t in tiles(c)] + [c.save.get('last_tile_id', 1_000_000)]) + 1
+    block_end = (c.save['player_id'] + 1) * saves.ID_BLOCK
+    if top >= block_end:                      # ids only count up: after 10,000 purchases reuse the lowest id no tile holds
+        used = {t['id'] for t in tiles(c)}
+        top = next((i for i in range(block_end - saves.ID_BLOCK + 1, block_end) if i not in used), None)
+        need(top is not None, "Farm has too many objects")
+    c.save['last_tile_id'] = top
+    return top
 
 
 def require_own_farm(c):

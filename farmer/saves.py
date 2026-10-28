@@ -143,7 +143,7 @@ def load_user_save(username, identity_hex, player_id):
 
     max_c = max([0] + [max(t.get('r', 0), t.get('c', 0)) for t in data_["farm_tiles"]])
     size = data_.get("farm_size", 32)
-    wanted = 56 if max_c > 48 else 48 if max_c > 40 else 40 if max_c > 32 else 32
+    wanted = 32 + 8 * -(-max(0, max_c - 32) // 8)          # smallest farm size (32, 40, 48, ...) that holds every tile
     if wanted > size or size < 32:
         data_["farm_size"] = max(32, wanted, size)
         changed = True
